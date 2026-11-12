@@ -19,9 +19,10 @@ private:
     void timerCallback() override;
     void configureValueDisplay(juce::Slider&, const juce::String& parameterId);
     void syncModeSelection();
+    void updateContextHelp();
     MirrorLookAndFeel theme;
     juce::TooltipWindow tooltips { this, 650 };
-    juce::Label statusLabel, pageHintLabel, mixHintLabel;
+    juce::Label statusLabel, pageHintLabel, mixHintLabel, controlHelpLabel;
     juce::TextButton helpButton { "?" };
     juce::ComboBox engineQualityBox;
     juce::Label engineQualityLabel;
@@ -75,7 +76,7 @@ private:
     juce::Label inputProfileLabel, autoVoicingLabel, autoMotionLabel, autoHintLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> inputProfileAttachment, autoVoicingAttachment, autoMotionAttachment;
     juce::ComboBox vocalRangeBox, harmonyStyleBox;
-    juce::Label modeLabel, vocalRangeLabel, harmonyStyleLabel;
+    juce::Label modeLabel, vocalRangeLabel, instrumentRangeValue, harmonyStyleLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> vocalRangeAttachment, harmonyStyleAttachment;
 
     // INPUT

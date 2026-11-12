@@ -10,6 +10,8 @@ at 44.1 and 96 kHz.
 - Run `ctest --test-dir build -C Release --output-on-failure`.
 - Confirm the `MirrorDspSmoke` test passes across 22.05, 24, 29.4, 44.1, 48,
   96 and 192 kHz, including the saturation reference and invalid-state tests.
+- Confirm `MirrorAutoTransitions` passes the bounded source compensation,
+  note-crossfade, marker-coordinate, unity/reset and pitch-trajectory tests.
 - Validate the MIDI-controlled Audio Unit with `auval -v aumf MIRR LGRL`.
 - Confirm `MirrorIntegration` passes state migration, master-mix isolation,
   Live/Aligned channel ownership, bypass PDC, automation and UI checks.
@@ -28,6 +30,11 @@ at 44.1 and 96 kHz.
   must remain. Repeat with separate sustain pedals and channel-specific panic.
 - Refined: sweep through the 1.075 pitch ratio with bright input. Compare to
   Original; do not claim sonic improvement from the mathematical check alone.
+- Auto: repeat fast phrases in Slow/Balanced/Fast, including held Freeze chords.
+  Listen for a pitch sweep, clicks, amplitude holes and retained old syllables.
+  Compare the same phrase and preset against the previous known-good build.
+  Switch out of Auto during a chord transition and back during a sustained
+  vowel. The new reader handoff must not insert a stale/default pitch.
 
 ## 2. Five-minute functional check
 

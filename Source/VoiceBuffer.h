@@ -163,7 +163,10 @@ public:
             if (std::isfinite(previous) && std::isfinite(current)
                 && previous <= 0.0f && current > 0.0f && slope > 1.0e-9f)
             {
-                const double crossing = (double) i - (double) previous / (double) slope;
+                // previous is centred at i-1 and current at i. The old
+                // coordinate was one sample late, so the marker could fail
+                // its own rising-crossing validity check on the next read.
+                const double crossing = (double) (i - 1) - (double) previous / (double) slope;
                 const double distance = absPos - crossing;
                 if (distance >= 0.0 && distance < bestDistance)
                 {
@@ -212,7 +215,7 @@ public:
             if (std::isfinite(previous) && std::isfinite(current)
                 && previous <= 0.0f && current > 0.0f)
             {
-                const double crossing = (double) i - (double) previous / (double) (current - previous);
+                const double crossing = (double) (i - 1) - (double) previous / (double) (current - previous);
                 const double distance = std::abs(crossing - absPos);
                 if (distance < bestDistance)
                 {
@@ -245,7 +248,7 @@ public:
             if (std::isfinite(previous) && std::isfinite(current)
                 && previous <= 0.0f && current > 0.0f)
             {
-                const double crossing = (double) i - (double) previous / (double) (current - previous);
+                const double crossing = (double) (i - 1) - (double) previous / (double) (current - previous);
                 if (crossing <= absPos)
                 {
                     const double distance = absPos - crossing;

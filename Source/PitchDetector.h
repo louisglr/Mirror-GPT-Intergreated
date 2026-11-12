@@ -78,6 +78,7 @@ public:
         dcState = 0.0f;
         antiAlias1 = antiAlias2 = antiAlias3 = antiAlias4 = 0.0f;
         lastFrequency = 0.0f;
+        trackedFrequency = 0.0f;
         lastConfidence = 0.0f;
         pendingOctaveFrequency = 0.0f;
         pendingOctaveFrames = 0;
@@ -160,6 +161,9 @@ public:
     }
 
     float getFrequency() const { return lastFrequency; }
+    // Validated, octave-guarded estimate BEFORE the legacy display/control
+    // EMA. Auto uses it for source compensation; Manual/MIDI keep getFrequency.
+    float getTrackedFrequency() const { return trackedFrequency; }
     float getConfidence() const { return lastConfidence; }
     std::uint32_t getRevision() const { return estimateRevision; }
     bool isPrimed() const { return validHistorySamples >= windowSize; }
@@ -286,6 +290,7 @@ private:
 
         candidate = suppressTransientOctaveJump(candidate, confidence);
         candidate = juce::jlimit(frameMinHz, frameMaxHz, candidate);
+        trackedFrequency = candidate;
         const float response = confidence > 0.78f ? 0.40f : 0.22f;
         lastFrequency = lastFrequency > 0.0f
             ? lastFrequency + (candidate - lastFrequency) * response
@@ -419,6 +424,7 @@ private:
         if (unvoicedFrames >= 3)
         {
             lastFrequency = 0.0f;
+            trackedFrequency = 0.0f;
             pendingOctaveFrequency = 0.0f;
             pendingOctaveFrames = 0;
         }
@@ -485,6 +491,7 @@ private:
     double inputRate = 44100.0, analysisSampleRate = 16000.0;
 
     float lastFrequency = 0.0f;
+    float trackedFrequency = 0.0f;
     float lastConfidence = 0.0f;
     float expectedMinHz = 55.0f, expectedMaxHz = 1100.0f;
     float pendingOctaveFrequency = 0.0f;

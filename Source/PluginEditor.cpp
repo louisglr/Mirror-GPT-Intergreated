@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include <utility>
 
 namespace
 {
@@ -26,6 +27,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(engineQualityBox);
     engineQualityAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "engineQuality", engineQualityBox);
     engineQualityLabel.setText("PITCH ENGINE", juce::dontSendNotification);
+    engineQualityLabel.setTooltip(engineQualityBox.getTooltip());
     engineQualityLabel.setColour(juce::Label::textColourId, kTextDim);
     engineQualityLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
     addAndMakeVisible(engineQualityLabel);
@@ -52,6 +54,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(creditLabel);
 
     mainPageButton.setButtonText("MAIN");
+    mainPageButton.setTooltip("Shape the lead and the overall sound of the harmonies.");
     mainPageButton.setClickingTogglesState(true);
     mainPageButton.setRadioGroupId(1001);
     mainPageButton.setColour(juce::TextButton::buttonOnColourId, kAccent);
@@ -60,6 +63,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(mainPageButton);
 
     harmonyPageButton.setButtonText("HARMONY");
+    harmonyPageButton.setTooltip("Choose, balance and shape the four individual harmony voices.");
     harmonyPageButton.setClickingTogglesState(true);
     harmonyPageButton.setRadioGroupId(1001);
     harmonyPageButton.setColour(juce::TextButton::buttonOnColourId, kAccent);
@@ -87,6 +91,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
         syncModeSelection();
     };
     modeLabel.setText("MODE", juce::dontSendNotification);
+    modeLabel.setTooltip(modeBox.getTooltip());
     modeLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(modeLabel);
 
@@ -97,6 +102,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     inputProfileAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "inputProfile", inputProfileBox);
     inputProfileBox.onChange = [this] { updateModeDependentControls(); markPresetAsCustom(); };
     inputProfileLabel.setText("SOURCE", juce::dontSendNotification);
+    inputProfileLabel.setTooltip(inputProfileBox.getTooltip());
     inputProfileLabel.setColour(juce::Label::textColourId, kTextDim);
     inputProfileLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
     addAndMakeVisible(inputProfileLabel);
@@ -108,38 +114,62 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     autoVoicingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "autoVoicing", autoVoicingBox);
     autoVoicingBox.onChange = [this] { markPresetAsCustom(); };
     autoVoicingLabel.setText("VOICING", juce::dontSendNotification);
+    autoVoicingLabel.setTooltip(autoVoicingBox.getTooltip());
     autoVoicingLabel.setColour(juce::Label::textColourId, kTextDim);
     autoVoicingLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
     addAndMakeVisible(autoVoicingLabel);
-    autoMotionBox.addItemList({ "Calm", "Flow", "Responsive" }, 1);
+    // UI wording only: keep the three existing IDs / parameter values so
+    // saved sessions and host automation retain exactly the same response.
+    autoMotionBox.addItemList({ "Slow", "Balanced", "Fast" }, 1);
     autoMotionBox.setComponentID("autoMotion");
-    autoMotionBox.setTooltip("How long a new melody note must settle before Auto revoices. Calm ignores short passing tones; Responsive follows faster phrases.");
+    autoMotionBox.setTitle("Response");
+    autoMotionBox.setTooltip("How quickly Auto changes harmony when your melody moves. Slow holds through brief passing notes; Balanced is the middle ground; Fast follows shorter notes. This does not change audio latency or vibrato.");
     addAndMakeVisible(autoMotionBox);
     autoMotionAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "autoMotion", autoMotionBox);
     autoMotionBox.onChange = [this] { markPresetAsCustom(); };
-    autoMotionLabel.setText("MOVEMENT", juce::dontSendNotification);
+    autoMotionLabel.setText("RESPONSE", juce::dontSendNotification);
+    autoMotionLabel.setComponentID("autoMotionLabel");
+    autoMotionLabel.setTooltip(autoMotionBox.getTooltip());
     autoMotionLabel.setColour(juce::Label::textColourId, kTextDim);
     autoMotionLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
     addAndMakeVisible(autoMotionLabel);
     autoHintLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
     autoHintLabel.setColour(juce::Label::textColourId, kAccent);
+    autoHintLabel.setComponentID("autoHarmonyStatus");
+    autoHintLabel.setText("AUTO HARMONY\nSing or play to start.", juce::dontSendNotification);
+    autoHintLabel.setTooltip("Auto chooses harmony notes around your melody in the selected Key and Scale. This display shows its current chord; it does not analyse a backing track.");
     addAndMakeVisible(autoHintLabel);
 
-    vocalRangeBox.addItemList({ "Auto", "Bass", "Baritone", "Tenor", "Alto", "Soprano" }, 1);
+    vocalRangeBox.addItemList({ "Full", "Bass", "Baritone", "Tenor", "Alto", "Soprano" }, 1);
+    vocalRangeBox.setComponentID("vocalRange");
+    vocalRangeBox.setTooltip("Helps Mirror find the input note, without changing your vocal tone. Full searches 55-1100 Hz; narrower ranges can help avoid octave errors but may miss notes outside that range. Instruments uses its own 55-2000 Hz range instead.");
     addAndMakeVisible(vocalRangeBox);
     vocalRangeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "vocalRange", vocalRangeBox);
     vocalRangeBox.onChange = [this] { markPresetAsCustom(); };
-    vocalRangeLabel.setText("VOCAL RANGE", juce::dontSendNotification);
+    vocalRangeLabel.setText("TRACKING RANGE", juce::dontSendNotification);
+    vocalRangeLabel.setTooltip(vocalRangeBox.getTooltip());
+    vocalRangeLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
     vocalRangeLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(vocalRangeLabel);
+    instrumentRangeValue.setText("55 Hz - 2 kHz", juce::dontSendNotification);
+    instrumentRangeValue.setComponentID("instrumentRangeValue");
+    instrumentRangeValue.setColour(juce::Label::textColourId, kTextDim);
+    instrumentRangeValue.setFont(juce::Font(juce::FontOptions(12.0f)));
+    instrumentRangeValue.setJustificationType(juce::Justification::centred);
+    instrumentRangeValue.setTooltip("Instruments searches 55 Hz to 2 kHz for one melodic input. Your saved vocal range is kept for when you switch back to Vocal.");
+    addAndMakeVisible(instrumentRangeValue);
 
     harmonyStyleBox.addItemList({ "Tight", "Natural", "Wide", "Choir" }, 1);
+    harmonyStyleBox.setComponentID("harmonyStyle");
+    harmonyStyleBox.setTooltip("Changes harmony drift, stereo width and space together. Tight is compact; Natural is the reference balance; Wide adds separation; Choir adds the most width and space with slightly less drift than Natural. It does not choose notes or add singers.");
     addAndMakeVisible(harmonyStyleBox);
     harmonyStyleAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "harmonyStyle", harmonyStyleBox);
     harmonyStyleBox.onChange = [this] { markPresetAsCustom(); };
-    harmonyStyleLabel.setText("STYLE", juce::dontSendNotification);
+    harmonyStyleLabel.setText("ENSEMBLE STYLE", juce::dontSendNotification);
+    harmonyStyleLabel.setTooltip(harmonyStyleBox.getTooltip());
+    harmonyStyleLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
     harmonyStyleLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(harmonyStyleLabel);
 
@@ -148,6 +178,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     // pretend to know which name the user last chose.
     presetBox.addItem("SELECT / CUSTOM", kPresetCustomId);
     presetBox.setComponentID("preset");
+    presetBox.setTooltip("Loads a ready-made harmony texture, including its Advanced settings. Your Key, Scale, Mode, Harmony Mix and Output are preserved; lead and individual voice levels can change.");
     presetBox.addSeparator();
     presetBox.addItem("Glass Bloom", kFirstPresetId);
     presetBox.addItem("Fractured Light", kFirstPresetId + 1);
@@ -161,6 +192,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     };
     addAndMakeVisible(presetBox);
     presetLabel.setText("PRESET", juce::dontSendNotification);
+    presetLabel.setTooltip(presetBox.getTooltip());
     presetLabel.setJustificationType(juce::Justification::centredRight);
     presetLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(presetLabel);
@@ -173,19 +205,23 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
 
     rootBox.addItemList({ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 1);
     rootBox.setComponentID("rootNote");
+    rootBox.setTooltip("The song's key for Manual and Auto harmonies. MIDI mode follows the notes you play instead.");
     addAndMakeVisible(rootBox);
     rootAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "rootNote", rootBox);
     rootLabel.setText("KEY", juce::dontSendNotification);
+    rootLabel.setTooltip(rootBox.getTooltip());
     rootLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(rootLabel);
 
     scaleBox.addItemList({ "Chromatic", "Major", "Minor" }, 1);
     scaleBox.setComponentID("scaleType");
+    scaleBox.setTooltip("The note family used by Manual and Auto. Major and Minor keep harmonies in key; Chromatic uses fixed intervals, or fifths and octaves in Auto.");
     addAndMakeVisible(scaleBox);
     scaleAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "scaleType", scaleBox);
     scaleLabel.setText("SCALE", juce::dontSendNotification);
+    scaleLabel.setTooltip(scaleBox.getTooltip());
     scaleLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(scaleLabel);
 
@@ -195,6 +231,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     lockKnob(glideKnob, "TRANSITION · 100%", "Transition is fixed at 100% for MIRROR's stable quality path.");
 
     freezeButton.setButtonText("FREEZE");
+    freezeButton.setTooltip("Holds the current harmony while the audio continues. In Auto, the chosen chord stops updating; in Manual, the pitch-correction decision is held. It does not freeze the audio itself.");
     freezeButton.setColour(juce::ToggleButton::tickColourId, kAccent);
     freezeButton.setColour(juce::ToggleButton::textColourId, kTextDim);
     addAndMakeVisible(freezeButton);
@@ -216,6 +253,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     midiVoicingBox.onChange = [this] { markPresetAsCustom(); };
     midiVoicingBox.setTooltip("Spacing used when MIRROR expands repeated MIDI chord tones.");
     midiVoicingLabel.setText("VOICING", juce::dontSendNotification);
+    midiVoicingLabel.setTooltip(midiVoicingBox.getTooltip());
     midiVoicingLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(midiVoicingLabel);
 
@@ -226,6 +264,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     midiInversionBox.onChange = [this] { markPresetAsCustom(); };
     midiInversionBox.setTooltip("Choose the MIDI chord inversion, or let Auto minimise voice movement.");
     midiInversionLabel.setText("INVERSION", juce::dontSendNotification);
+    midiInversionLabel.setTooltip(midiInversionBox.getTooltip());
     midiInversionLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(midiInversionLabel);
 
@@ -236,6 +275,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     midiTimingBox.onChange = [this] { markPresetAsCustom(); };
     midiTimingBox.setTooltip("Live responds at the incoming MIDI sample. Aligned delays chord changes to the processed vocal.");
     midiTimingLabel.setText("MIDI TIMING", juce::dontSendNotification);
+    midiTimingLabel.setTooltip(midiTimingBox.getTooltip());
     midiTimingLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(midiTimingLabel);
 
@@ -258,6 +298,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(harmonySectionLabel);
 
     advancedButton.setButtonText("ADVANCED");
+    advancedButton.setTooltip("Shows each harmony's fine tuning, filtering, warmth, delay and vibrato controls.");
     advancedButton.setClickingTogglesState(true);
     advancedButton.setColour(juce::TextButton::buttonOnColourId, kAccent);
     advancedButton.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff382d25));
@@ -278,15 +319,15 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(characterSectionLabel);
 
     setupKnob(humanizeKnob, "humanize", "HUMANIZE");
-    setupKnob(characterKnob, "character", "CHARACTER");
-    setupKnob(spreadKnob, "spread", "SPREAD");
+    setupKnob(characterKnob, "character", "VOICE COLOUR");
+    setupKnob(spreadKnob, "spread", "WIDTH");
 
     // --- AMBIENCE + MIX ---
     ambienceSectionLabel.setText("AMBIENCE", juce::dontSendNotification);
     ambienceSectionLabel.setColour(juce::Label::textColourId, kAccentDim);
     ambienceSectionLabel.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
     addAndMakeVisible(ambienceSectionLabel);
-    setupKnob(ambienceKnob, "ambience", "AMBIENCE");
+    setupKnob(ambienceKnob, "ambience", "SPACE");
 
     mixSectionLabel.setText("MIX", juce::dontSendNotification);
     mixSectionLabel.setColour(juce::Label::textColourId, kAccentDim);
@@ -296,9 +337,11 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     harmonyMixKnob.slider.setSliderStyle(juce::Slider::LinearHorizontal);
     harmonyMixKnob.slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 26);
     harmonyMixKnob.slider.setTooltip("One level for all four harmonies, including their ambience. Lead level stays unchanged. 100% preserves the original balance.");
-    setupKnob(globalSaturationKnob, "globalSaturation", "GLUE");
+    harmonyMixKnob.label.setTooltip(harmonyMixKnob.slider.getTooltip());
+    setupKnob(globalSaturationKnob, "globalSaturation", "WARMTH");
     setupKnob(outputGainKnob, "outputGain", "OUTPUT");
     outputGainKnob.slider.setTooltip("Final output trim after colour, before the safety limiter.");
+    outputGainKnob.label.setTooltip(outputGainKnob.slider.getTooltip());
 
     statusLabel.setColour(juce::Label::textColourId, kTextDim);
     statusLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
@@ -310,20 +353,30 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     mixHintLabel.setColour(juce::Label::textColourId, kTextDim);
     mixHintLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
     addAndMakeVisible(mixHintLabel);
+    controlHelpLabel.setText("Hover a control or its name to see what it does.", juce::dontSendNotification);
+    controlHelpLabel.setComponentID("controlHelp");
+    controlHelpLabel.setColour(juce::Label::textColourId, kTextDim);
+    controlHelpLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
+    controlHelpLabel.setInterceptsMouseClicks(false, false);
+    addAndMakeVisible(controlHelpLabel);
     helpButton.setTooltip("Quick start and keyboard controls");
     helpButton.onClick = [this]
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "MIRROR · Quick start",
             "MANUAL: choose Key / Scale, then intervals on the Voices page.\n"
             "MIDI: route MIDI notes from your DAW to MIRROR. Key / Scale do not set played MIDI notes.\n\n"
-            "AUTO: choose Key / Scale and a voicing. MIRROR chooses diatonic chords with smooth voice leading. Chromatic uses parallel fifths / octaves. It does not listen to your backing track.\n\n"
-            "SOURCE / INSTRUMENTS: for a single wind instrument or other monophonic melody, in Manual, MIDI or Auto. Preserves more brightness, quiet dynamics and original vibrato.\n\n"
+            "AUTO HARMONY: choose Key / Scale and sing or play. Auto chooses the harmony; it does not analyse your backing track.\n"
+            "RESPONSE: Slow holds through brief notes; Balanced is the middle ground; Fast follows shorter notes. Audio latency stays the same.\n\n"
+            "WARMTH (previously Glue): gentle saturation on the whole mix, including your lead. It is not a compressor.\n"
+            "VOICE COLOUR (previously Character): small tone, warmth and width differences between harmonies; no lead processing.\n"
+            "HUMANIZE: gentle pitch and level drift. WIDTH: harmony stereo position. SPACE: short reflections, not a long reverb.\n\n"
+            "SOURCE / INSTRUMENTS: for one melodic instrument, not chords. TRACKING RANGE guides vocal note detection; Full is a broad range, not automatic learning.\n\n"
             "HARMONY MIX controls all generated voices together, without turning down the lead. "
             "Use Lead Level for harmonies-only processing.\n\n"
             "ADVANCED reveals each voice's tone, colour, timing and modulation. "
             "Formant is gentle tone shaping, not independent formant resynthesis.\n\n"
             "Double-click a control to reset it. Drag for continuous adjustment or click its value to type. "
-            "Tab selects controls; arrow keys adjust sliders. Hover for help.\n\n"
+            "Tab selects controls; arrow keys adjust sliders. Hover a knob or its name for an explanation; the footer shows a short summary.\n\n"
             "Development candidate · Instruments / Auto exploration.",
             "Got it", this);
     };
@@ -382,6 +435,9 @@ void MirrorAudioProcessorEditor::setupKnob(KnobWithLabel& k, const juce::String&
     k.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         audioProcessor.apvts, paramId, k.slider);
     configureValueDisplay(k.slider, paramId);
+    k.slider.setTitle(labelText);
+    k.label.setComponentID(paramId + "Label");
+    k.label.setTooltip(k.slider.getTooltip());
 }
 
 void MirrorAudioProcessorEditor::lockKnob(KnobWithLabel& k, const juce::String& lockedLabel,
@@ -449,7 +505,9 @@ void MirrorAudioProcessorEditor::updateModeDependentControls()
     autoMotionLabel.setVisible(showMain && isAuto);
     autoHintLabel.setVisible(showMain && isAuto);
     vocalRangeBox.setEnabled(!instruments);
-    vocalRangeLabel.setText(instruments ? "RANGE / AUTO" : "VOCAL RANGE", juce::dontSendNotification);
+    vocalRangeBox.setVisible(showMain && !instruments);
+    instrumentRangeValue.setVisible(showMain && instruments);
+    vocalRangeLabel.setText(instruments ? "INSTRUMENT RANGE" : "TRACKING RANGE", juce::dontSendNotification);
 
 
     inputSectionLabel.setVisible(false);
@@ -483,6 +541,7 @@ void MirrorAudioProcessorEditor::setupVoiceColumn(VoiceColumn& c, int voiceIndex
     addAndMakeVisible(c.targetNoteLabel);
 
     c.enableButton.setButtonText("ON");
+    c.enableButton.setTooltip("Turns this harmony voice on or off. The other voices and your lead keep their own settings.");
     c.enableButton.setColour(juce::ToggleButton::tickColourId, kAccent);
     c.enableButton.setColour(juce::ToggleButton::textColourId, kTextDim);
     addAndMakeVisible(c.enableButton);
@@ -491,6 +550,7 @@ void MirrorAudioProcessorEditor::setupVoiceColumn(VoiceColumn& c, int voiceIndex
     c.enableButton.onClick = [this] { markPresetAsCustom(); };
 
     c.soloButton.setButtonText("SOLO");
+    c.soloButton.setTooltip("Hear only the soloed harmony voices, together with your lead. The voice must also be switched on.");
     c.soloButton.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xffffd479));
     c.soloButton.setColour(juce::ToggleButton::textColourId, kTextDim);
     addAndMakeVisible(c.soloButton);
@@ -560,6 +620,16 @@ void MirrorAudioProcessorEditor::setupVoiceColumn(VoiceColumn& c, int voiceIndex
     configureValueDisplay(c.microDelaySlider, "voiceMicroDelay" + idx);
     configureValueDisplay(c.vibratoSlider, "voiceVibrato" + idx);
     configureValueDisplay(c.vibratoRateSlider, "voiceVibratoRate" + idx);
+    for (auto pair : { std::make_pair(&c.levelSlider, &c.levelLabel),
+                       std::make_pair(&c.panSlider, &c.panLabel),
+                       std::make_pair(&c.formantSlider, &c.formantLabel),
+                       std::make_pair(&c.fineTuneSlider, &c.fineTuneLabel),
+                       std::make_pair(&c.toneSlider, &c.toneLabel),
+                       std::make_pair(&c.saturationSlider, &c.saturationLabel),
+                       std::make_pair(&c.microDelaySlider, &c.microDelayLabel),
+                       std::make_pair(&c.vibratoSlider, &c.vibratoLabel),
+                       std::make_pair(&c.vibratoRateSlider, &c.vibratoRateLabel) })
+        pair.second->setTooltip(pair.first->getTooltip());
 }
 
 void MirrorAudioProcessorEditor::showPage(int pageIndex)
@@ -782,13 +852,49 @@ void MirrorAudioProcessorEditor::configureValueDisplay(juce::Slider& slider, con
     if (id.containsIgnoreCase("formant")) help = "Gentle vocal body / brightness shaping. Not independent formant resynthesis. " + help;
     if (id.containsIgnoreCase("tone")) help = "Higher values darken and filter the harmony so the lead stays clear. " + help;
     if (delay) help = "Fixed micro-delay for this voice, in milliseconds. " + help;
-    if (id == "globalSaturation") help = "Subtle saturation on the complete output, including the lead. " + help;
+    if (id == "globalSaturation") help = "Adds gentle warmth to the whole mix, including your lead. This is saturation, not a compressor; higher values add more colour. " + help;
+    if (id == "character") help = "Gives the harmony voices small differences in tone, warmth and stereo position. Higher values add tonal contrast; the lead is unchanged. " + help;
+    if (id == "humanize") help = "Adds gentle pitch and level drift to the harmonies. Higher values sound less uniform; this is not vibrato or a timing delay. " + help;
+    if (id == "spread") help = "Moves harmony voices closer together or further apart in stereo. Voices panned to the centre stay centred; no extra voices are added. " + help;
+    if (id == "ambience") help = "Adds short stereo reflections around the harmonies. This is a small sense of space, not a long reverb; the lead is unchanged. " + help;
+    if (id == "dry") help = "Sets the level of your lead voice. Off leaves only the generated harmonies. " + help;
+    if (id == "dryPan") help = "Moves your lead voice left or right. " + help;
+    if (id == "dryPitch") help = "Shifts the lead voice in semitones. Zero leaves its pitch unchanged. " + help;
+    if (id == "dryWidth") help = "Changes the stereo width of your lead voice. Mono input stays mono; this does not create extra voices. " + help;
+    if (id.startsWith("voiceLevel")) help = "Sets the level of this harmony voice before Harmony Mix. " + help;
+    if (id.startsWith("voicePan")) help = "Places this harmony voice left or right. The main Width control scales that position. " + help;
+    if (cents) help = "Offsets this harmony by a few cents for gentle detuning. Zero keeps its assigned pitch. " + help;
+    if (id.startsWith("voiceSaturation")) help = "Adds warm saturation to this harmony voice only. Zero leaves this stage clean. " + help;
+    if (id.startsWith("voiceVibrato") && !rate) help = "Adds regular pitch wobble to this harmony voice. This is separate from Humanize's irregular drift. " + help;
+    if (rate) help = "Sets how quickly this voice's vibrato wobbles. It is audible only when Vibrato is above zero. " + help;
     slider.setTooltip(help);
     slider.updateText();
 }
 
+void MirrorAudioProcessorEditor::updateContextHelp()
+{
+    // Message-thread UI only. Walking up covers a slider's editable value
+    // field as well as the control itself; labels carry the same explanation.
+    const auto summaryFor = [this](juce::Component* c) -> juce::String
+    {
+        if (c == nullptr || !isParentOf(c)) return {};
+        for (; c != nullptr && c != this; c = c->getParentComponent())
+            if (auto* client = dynamic_cast<juce::TooltipClient*>(c))
+            {
+                const auto help = client->getTooltip();
+                if (help.isNotEmpty()) return help.upToFirstOccurrenceOf(". ", false, false);
+            }
+        return {};
+    };
+    auto text = summaryFor(juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse());
+    if (text.isEmpty()) text = summaryFor(juce::Component::getCurrentlyFocusedComponent());
+    if (text.isEmpty()) text = "Hover a control or its name to see what it does.";
+    controlHelpLabel.setText(text, juce::dontSendNotification);
+}
+
 void MirrorAudioProcessorEditor::timerCallback()
 {
+    updateContextHelp();
     const bool midi = modeBox.getSelectedId() == kMidiModeItemId;
     const bool automatic = modeBox.getSelectedId() == kAutoModeItemId;
     const float confidence = audioProcessor.currentConfidence.load(std::memory_order_relaxed);
@@ -803,17 +909,17 @@ void MirrorAudioProcessorEditor::timerCallback()
     {
         const int scale = scaleBox.getSelectedId() - 1;
         const int degree = audioProcessor.currentAutoChordDegree.load(std::memory_order_relaxed);
-        juce::String text = "Listening for a melody";
-        if (scale == 0) text = "Parallel fifths / octaves\nChoose Major or Minor for chords";
+        juce::String text = "AUTO HARMONY\nSing or play to start.";
+        if (scale == 0) text = "AUTO HARMONY\nFifths & octaves\nMajor / Minor enables chords.";
         else if (degree >= 0 && degree < 7)
         {
             const int* steps = scale == 2 ? PitchCorrector::minorSteps : PitchCorrector::majorSteps;
             const int chordRoot = (rootBox.getSelectedId() - 1 + steps[degree] + 12) % 12;
             const int third = (steps[(degree+2)%7] - steps[degree] + 12) % 12;
             const int fifth = (steps[(degree+4)%7] - steps[degree] + 12) % 12;
-            text = juce::MidiMessage::getMidiNoteName(60+chordRoot, true, false, 4)
+            text = "AUTO HARMONY\n" + juce::MidiMessage::getMidiNoteName(60+chordRoot, true, false, 4)
                 + (fifth == 6 ? " dim" : (third == 3 ? " minor" : " major"))
-                + "\nKey-aware · smooth voice leading";
+                + "\nFollowing your melody.";
         }
         autoHintLabel.setText(text, juce::dontSendNotification);
     }
@@ -903,6 +1009,7 @@ void MirrorAudioProcessorEditor::resized()
     harmonyMixKnob.label.setBounds(42, 541, 158, 16);
     harmonyMixKnob.label.setJustificationType(juce::Justification::centredLeft);
     mixHintLabel.setBounds(42, 590, 534, 16);
+    controlHelpLabel.setBounds(25, 619, 790, 17);
     harmonyMixKnob.slider.setBounds(40, 558, 624, 30);
     outputGainKnob.label.setBounds(712, 540, 82, 16);
     outputGainKnob.slider.setBounds(710, 555, 86, 57);
@@ -933,6 +1040,7 @@ void MirrorAudioProcessorEditor::resized()
         knob(spreadKnob, {470, 228, 83, 103});
         vocalRangeLabel.setBounds(300, 356, 112, 16);
         vocalRangeBox.setBounds(300, 378, 112, 28);
+        instrumentRangeValue.setBounds(vocalRangeBox.getBounds());
         harmonyStyleLabel.setBounds(430, 356, 120, 16);
         harmonyStyleBox.setBounds(430, 378, 120, 28);
         engineQualityLabel.setBounds(300, 417, 110, 24);

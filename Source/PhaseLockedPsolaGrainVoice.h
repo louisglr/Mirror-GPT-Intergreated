@@ -82,6 +82,51 @@ public:
     // PSOLA period reuse rather than a changing processor delay.
     int getLatencySamples() const { return fixedLatencySamples; }
 
+    // Copy ONLY fixed-size playback state. Copy-assigning this class would
+    // also copy its vector-backed window and is not safe on the audio thread.
+    // Both readers must have been prepared with the same configuration.
+    void copyPlaybackStateFrom(const PhaseLockedPsolaGrainVoice& other) noexcept
+    {
+        if (!prepared || !other.prepared || grainSize != other.grainSize
+            || sampleRate != other.sampleRate)
+        {
+            reset();
+            return;
+        }
+        for (int i = 0; i < kNumGrains; ++i)
+        {
+            age[i] = other.age[i];
+            pos[i] = other.pos[i];
+        }
+        initialised = other.initialised;
+        hasLastWriteHead = other.hasLastWriteHead;
+        unityFastPathActive = other.unityFastPathActive;
+        estimatedPeriodSamples = other.estimatedPeriodSamples;
+        synthesisPhaseSamples = other.synthesisPhaseSamples;
+        lastWriteHead = other.lastWriteHead;
+        activationGain = other.activationGain;
+        unityBlend = other.unityBlend;
+    }
+
+    // Called before either reader processes the current write head. A live
+    // phase clone avoids unrelated grain starts and a second activation fade.
+    void beginTransitionFrom(const PhaseLockedPsolaGrainVoice& other,
+                             const VoiceBuffer& vb, float ratio, float sourceHz)
+    {
+        copyPlaybackStateFrom(other);
+        if (!initialised || unityFastPathActive)
+        {
+            // Unity may have skipped grain processing for a long time.
+            // Build fresh grains, but let the OUTER crossfade provide entry.
+            prime(vb, ratio, sourceHz);
+            lastWriteHead = vb.getWriteHead() - 1;
+            hasLastWriteHead = true;
+        }
+        unityFastPathActive = false;
+        unityBlend = sanitiseRatio(ratio) == 1.0f ? 1.0f : 0.0f;
+        activationGain = 1.0f;
+    }
+
     void reset()
     {
         for (int i = 0; i < kNumGrains; ++i)

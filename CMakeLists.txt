@@ -82,6 +82,14 @@ target_link_libraries(MirrorDspSmokeTests PRIVATE
 
 add_test(NAME MirrorDspSmoke COMMAND MirrorDspSmokeTests)
 
+juce_add_console_app(MirrorAutoTransitionTests PRODUCT_NAME "MIRROR Auto Transition Tests")
+target_sources(MirrorAutoTransitionTests PRIVATE Tests/AutoTransitionTests.cpp)
+target_include_directories(MirrorAutoTransitionTests PRIVATE Source)
+target_compile_definitions(MirrorAutoTransitionTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(MirrorAutoTransitionTests PRIVATE juce::juce_core
+    juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+add_test(NAME MirrorAutoTransitions COMMAND MirrorAutoTransitionTests)
+
 # Full-processor and real-editor regression coverage, not just isolated DSP.
 juce_add_console_app(MirrorIntegrationTests PRODUCT_NAME "MIRROR Integration Tests")
 target_sources(MirrorIntegrationTests PRIVATE Tests/IntegrationTests.cpp)

@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <iostream>
+#include <utility>
 
 namespace
 {
@@ -214,7 +215,22 @@ void uiTests(const juce::File& snapshots)
 {
     MirrorAudioProcessor p;
     prepare(p);
+    const auto beforeEditor = p.apvts.copyState();
     std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
+    check(beforeEditor.isEquivalentTo(p.apvts.copyState()), "opening the renamed UI changed audio parameters");
+    auto* help = dynamic_cast<juce::Label*>(component(*editor, "controlHelp"));
+    check(help && help->isVisible(), "plain-language help footer missing");
+    for (auto pair : { std::make_pair("globalSaturation", "WARMTH"),
+                       std::make_pair("character", "VOICE COLOUR"),
+                       std::make_pair("spread", "WIDTH"),
+                       std::make_pair("ambience", "SPACE") })
+    {
+        auto* slider = dynamic_cast<juce::Slider*>(component(*editor, pair.first));
+        auto* label = dynamic_cast<juce::Label*>(component(*editor, juce::String(pair.first) + "Label"));
+        check(slider && slider->getTitle() == pair.second, "control kept its unclear accessible title");
+        check(label && label->getText() == pair.second, "control kept its unclear label");
+        check(slider && label && label->getTooltip() == slider->getTooltip(), "label help differs from control help");
+    }
     auto capture = [&](const char* name)
     {
         for (auto* c : editor->getChildren())
@@ -222,7 +238,11 @@ void uiTests(const juce::File& snapshots)
             {
                 check(editor->getLocalBounds().contains(c->getBounds()), "control outside editor");
                 check(c->getWidth() >= 30 && c->getHeight() >= 20, "control has unusable bounds");
+                auto* tooltip = dynamic_cast<juce::TooltipClient*>(c);
+                check(tooltip && tooltip->getTooltip().isNotEmpty(), "visible control has no explanation");
             }
+        check(help && help->isVisible() && editor->getLocalBounds().contains(help->getBounds()),
+              "plain-language help footer hidden or outside editor");
         if (snapshots.getFullPathName().isEmpty()) return;
         check(snapshots.createDirectory().wasOk(), "snapshot directory failed");
         auto stream = snapshots.getChildFile(name).createOutputStream();
@@ -254,9 +274,38 @@ void uiTests(const juce::File& snapshots)
     check(get(p,"autoHarmony") == 1 && get(p,"mode") == 0, "Auto selection not connected");
     auto* autoVoicing = component(*editor, "autoVoicing");
     check(autoVoicing && autoVoicing->isVisible(), "Auto controls hidden on Main");
+    auto* response = dynamic_cast<juce::ComboBox*>(component(*editor, "autoMotion"));
+    auto* responseLabel = dynamic_cast<juce::Label*>(component(*editor, "autoMotionLabel"));
+    check(responseLabel && responseLabel->getText() == "RESPONSE", "Auto response label unclear");
+    check(response && response->getNumItems() == 3, "response choices changed count");
+    if (response)
+    {
+        check(response->getItemText(0) == "Slow" && response->getItemText(1) == "Balanced"
+            && response->getItemText(2) == "Fast", "response choices kept unclear wording");
+        for (int i = 0; i < 3; ++i)
+        {
+            response->setSelectedId(i + 1, juce::sendNotificationSync);
+            check(get(p, "autoMotion") == (float) i, "renamed response changed saved parameter mapping");
+        }
+        response->setSelectedId(2, juce::sendNotificationSync);
+    }
+    auto* range = dynamic_cast<juce::ComboBox*>(component(*editor, "vocalRange"));
+    check(range && range->getNumItems() == 6 && range->getItemText(0) == "Full",
+          "broad tracking range still claims adaptive Auto learning");
+    auto* autoStatus = dynamic_cast<juce::Label*>(component(*editor, "autoHarmonyStatus"));
+    check(autoStatus && autoStatus->getText().startsWith("AUTO HARMONY"), "Auto Harmony display missing simple name");
     auto* source = dynamic_cast<juce::ComboBox*>(component(*editor, "inputProfile"));
+    set(p, "vocalRange", 2);
     if (source) source->setSelectedId(2, juce::sendNotificationSync);
     check(get(p,"inputProfile") == 1, "Instruments selector disconnected");
+    auto* instrumentRange = dynamic_cast<juce::Label*>(component(*editor, "instrumentRangeValue"));
+    check(instrumentRange && instrumentRange->isVisible() && instrumentRange->getText() == "55 Hz - 2 kHz",
+          "Instruments displays an inactive vocal range instead of its actual range");
+    check(range && !range->isVisible(), "inactive vocal range still shown for Instruments");
+    if (source) source->setSelectedId(1, juce::sendNotificationSync);
+    check(range && range->isVisible() && get(p,"vocalRange") == 2,
+          "switching source lost the saved vocal range");
+    if (source) source->setSelectedId(2, juce::sendNotificationSync);
     capture("auto-instruments.png");
     click(*editor,"HARMONY");
     check(interval && !interval->isEnabled() && !interval->isVisible(), "Auto exposed a disconnected interval");
@@ -309,6 +358,66 @@ void autoInstrumentTests(double rate)
     check(p.currentAutoChordDegree.load()==-1 && p.currentHarmonyNotes[0].load()==-1,
           "processor reset retained Auto chord telemetry");
 }
+
+void autoFastNoteTests(double rate)
+{
+    // Exercise actual detector/planner/reader interaction, not merely a
+    // static note. Fine-grained audio metrics live in AutoTransitionTests.
+    MirrorAudioProcessor p;
+    set(p,"autoHarmony",1); set(p,"autoMotion",2); set(p,"dry",0);
+    set(p,"humanize",0); set(p,"ambience",0); set(p,"globalSaturation",0);
+    for (int voice=1; voice<=4; ++voice)
+    {
+        set(p,"voiceEnable"+juce::String(voice),1);
+        set(p,"voiceLevel"+juce::String(voice),0.2f);
+        set(p,"voiceVibrato"+juce::String(voice),0);
+    }
+    prepare(p,64,rate);
+    const int latency=p.getLatencySamples();
+    juce::AudioBuffer<float> buffer(2,64);
+    juce::MidiBuffer midi;
+    constexpr float phrase[] {220.0f,293.6648f,329.6276f,196.0f,440.0f,164.8138f};
+    double phase=0.0, energy=0.0;
+    std::array<int,4> frozenNotes {};
+    bool capturedFreeze=false;
+    const int blocks=(int)std::ceil(rate*2.4/64.0);
+    for(int block=0;block<blocks;++block)
+    {
+        const double seconds=(double)(block*64)/rate;
+        if(seconds>0.65 && !capturedFreeze)
+        {
+            set(p,"freeze",1);
+            for(int voice=0;voice<4;++voice) frozenNotes[(size_t)voice]=p.currentHarmonyNotes[(size_t)voice].load();
+            capturedFreeze=true;
+        }
+        if(seconds>0.95) set(p,"freeze",0);
+        if(seconds>1.35 && seconds<1.50) set(p,"autoHarmony",0);
+        else if(seconds>=1.50) set(p,"autoHarmony",1);
+        const int note=(int)(seconds/0.085)%6;
+        for(int n=0;n<64;++n)
+        {
+            phase+=juce::MathConstants<double>::twoPi*(double)phrase[note]/rate;
+            if(phase>=juce::MathConstants<double>::twoPi) phase-=juce::MathConstants<double>::twoPi;
+            const float x=0.09f*(float)(std::sin(phase)+0.2*std::sin(2.0*phase));
+            buffer.setSample(0,n,x); buffer.setSample(1,n,x);
+        }
+        p.processBlock(buffer,midi);
+        if(capturedFreeze && seconds>0.70 && seconds<0.94)
+            for(int voice=0;voice<4;++voice)
+                check(p.currentHarmonyNotes[(size_t)voice].load()==frozenNotes[(size_t)voice],
+                      "Auto source compensation changed a frozen harmony target");
+        for(int ch=0;ch<2;++ch) for(int n=0;n<64;++n)
+        {
+            const float x=buffer.getSample(ch,n);
+            check(std::isfinite(x) && std::abs(x)<=0.986f,"rapid Auto notes generated invalid/unbounded audio");
+            energy+=(double)x*x;
+        }
+    }
+    check(energy>0.01,"rapid Auto phrase produced no harmony audio");
+    check(p.getLatencySamples()==latency,"Auto transitions changed reported latency");
+    p.reset();
+    check(p.currentAutoChordDegree.load()==-1,"rapid Auto reset retained a chord");
+}
 }
 
 int main(int argc, char** argv)
@@ -317,6 +426,7 @@ int main(int argc, char** argv)
     stateTests(); mixTests(); midiTests(0); midiTests(1); bypassLatencyTest();
     automationStressTest(44100); automationStressTest(48000); automationStressTest(96000);
     autoInstrumentTests(44100); autoInstrumentTests(48000); autoInstrumentTests(96000);
+    autoFastNoteTests(44100); autoFastNoteTests(48000); autoFastNoteTests(96000);
     uiTests(argc > 1 ? juce::File(juce::String::fromUTF8(argv[1])) : juce::File {});
     std::cout << (failures ? "Integration tests FAILED\n" : "Integration tests passed\n");
     return failures ? 1 : 0;

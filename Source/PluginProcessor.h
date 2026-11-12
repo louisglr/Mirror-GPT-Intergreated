@@ -19,6 +19,7 @@
 #include "MusicalIntervals.h"
 #include "MidiNoteState.h"
 #include "AutoHarmonyPlanner.h"
+#include "AutoHarmonyVoice.h"
 
 static constexpr int kNumHarmonyVoices = 4;
 static constexpr int kMaxHeldNotes = 8;
@@ -312,6 +313,9 @@ private:
     PitchDetector pitchDetector;
     PitchCorrector pitchCorrector;
     AutoHarmonyPlanner autoPlanner;
+    PitchCorrector autoPitchCorrector;
+    AutoSourcePitch autoSourcePitch;
+    std::array<AutoHarmonyVoice, kNumHarmonyVoices> autoVoiceTransitions;
     std::array<float, kNumHarmonyVoices> autoFrequencies {};
     int autoRevisionSamples = 0;
     bool lastAutoEnabled = false;

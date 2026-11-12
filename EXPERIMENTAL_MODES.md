@@ -29,9 +29,9 @@ of the settled melody. Disabled voices do not consume chord tones.
 - Close: compact harmony around the lead.
 - Open: more space above and below the melody.
 - Air: more octave separation.
-- Calm: a new note must settle for about 65 ms before revoicing.
-- Flow: about 30 ms.
-- Responsive: about 12 ms.
+- Slow (previously Calm): a new note must settle for about 65 ms before revoicing.
+- Balanced (previously Flow): about 30 ms.
+- Fast (previously Responsive): about 12 ms.
 
 Those are confirmation times after the pitch tracker reports a changed note,
 not end-to-end latency figures. The first reliable note enters immediately
@@ -39,6 +39,19 @@ without this additional dwell. Low-confidence evidence cannot change a chord;
 after roughly 450 ms without reliable pitch, the phrase memory clears. Freeze
 holds the chosen harmony. The existing voicing/level gates still control the
 audio release, so silence does not produce a held synthetic tone.
+
+Auto note transitions now use an 8 ms, phase-cloned two-reader crossfade rather
+than a 32 ms exponential glide of the full pitch ratio. Source compensation
+uses a separate, bounded 2 ms ramp from the validated pre-EMA pitch estimate.
+Only voices whose musical target changes start a note crossfade; the extra
+reader sleeps otherwise. Fast interrupted changes keep the current fade and
+then consider only the latest target. There is no added audio lookahead.
+These times do not include the pitch tracker's analysis window or planner dwell.
+
+The shared pitch-mark coordinate correction also affects Manual/MIDI synthesis:
+their parameter mappings and 38/26 ms transition controls are preserved, but
+waveforms are not promised bit-identical to the former one-sample-late markers.
+See AUTO_TRANSITIONS.md for verification and remaining host/listening gates.
 
 Chromatic has no major/minor context, so it uses parallel fifths/fourths and
 octaves around the source rather than assuming a key. Auto does not hear your
@@ -48,7 +61,7 @@ Use MIDI when the harmony must follow an exact progression.
 ## UI and compatibility
 
 Source and the general Harmony Mix stay visible on both pages. Auto's Voicing
-and Movement controls replace MIDI-specific controls on Main. Harmony shows
+and Response (previously Movement) controls replace MIDI-specific controls on Main. Harmony shows
 the actual selected note for each Auto/MIDI voice; Manual retains its interval
 menu. The two values of the legacy `mode` parameter remain unchanged; new
 version-hint-3 parameters hold Source and Auto settings. Loading an older state
