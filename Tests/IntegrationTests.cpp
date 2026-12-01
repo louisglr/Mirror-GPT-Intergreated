@@ -347,6 +347,7 @@ void mutedVoiceIsolationTest()
         set(*p, "qualityRevision", 1); set(*p, "dry", 0); set(*p, "humanize", 0);
         set(*p, "ambience", 0); set(*p, "character", 0); set(*p, "globalSaturation", 0);
         set(*p, "voiceLevel1", 0.65f); set(*p, "voicePan1", -0.75f);
+        for (int voice = 1; voice <= 4; ++voice) set(*p, "voiceEnable" + juce::String(voice), 1);
         for (int voice = 2; voice <= 4; ++voice) set(*p, "voiceLevel" + juce::String(voice), 0);
         prepare(*p, 64);
     }
@@ -378,6 +379,7 @@ void silenceWakeTest()
 {
     MirrorAudioProcessor p;
     set(p, "qualityRevision", 1); set(p, "dry", 0); set(p, "humanize", 0);
+    for (int voice = 1; voice <= 4; ++voice) set(p, "voiceEnable" + juce::String(voice), 1);
     prepare(p,64);
     juce::AudioBuffer<float> audio(2,64);
     for (int block = 0; block < 700; ++block)
@@ -400,6 +402,8 @@ void silenceWakeTest()
             energy += (double)x*x;
         }
     }
+    std::cout << "Silence wake: sleeping=" << p.currentSleepingVoiceCount.load()
+              << ", energy=" << energy << '\n';
     check(p.currentSleepingVoiceCount.load() == 0 && energy > 0.01,
           "harmony readers did not wake with an audible new phrase");
 }
