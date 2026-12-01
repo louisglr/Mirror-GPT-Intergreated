@@ -1,6 +1,11 @@
 # MIЯЯOЯ — v1.6.0 development candidate
 
-**Not a commercial release. Build and listening acceptance remain pending.**
+**Local quality-development source, not a new commercial release.**
+
+Build 43 passed its universal macOS build, four CTest suites and AU validation.
+The newer local quality changes have not yet passed a complete native AU/VST3
+build or real-vocal listening acceptance. These are separate verification states;
+see [RELEASE_STATUS.md](RELEASE_STATUS.md).
 
 This candidate adds a live vector UI, persistent Harmony Mix / Output,
 channel-aware MIDI ownership, optional refined interpolation and full-processor
@@ -11,7 +16,13 @@ documents the new workflow; the v1.5 notes below describe the retained foundatio
 Harmony Mix is now an independent, smoothed 0–100% harmony-bus level, not a
 dry/wet crossfade. The ignored old `harmony` parameter is retained for session
 compatibility. Old sessions restore the new mix at 100% and the Original engine.
-Presets preserve the new mix and master Output.
+Presets preserve the new mix and master Output, Tracking Range and MIDI Velocity.
+
+**Sound Version → Classic / Enhanced** separates session compatibility from
+new processing. Existing states without that parameter restore Classic; new
+instances use Enhanced. The separate Original / Refined choice still controls
+pitch interpolation. Presets preserve both choices. **Copy Info** copies the
+build identity and audio settings locally for a useful test report.
 
 ## Instruments and Auto development pass
 
@@ -21,7 +32,7 @@ it extends tracking to 2 kHz, preserves more upper harmonics and expressive
 pitch movement, and uses a gentler low-level gate. It does not track polyphonic
 chords. Auto arranges diatonic triads within your chosen Key / Scale, favouring
 small voice movements and ignoring brief passing notes. Choose Close / Open /
-Air and Calm / Flow / Responsive. Chromatic deliberately uses parallel fifths
+Air and Slow / Balanced / Fast. Chromatic deliberately uses parallel fifths
 and octaves, because it supplies no major/minor context.
 
 This is deterministic musical logic, not backing-track chord recognition or
@@ -29,7 +40,7 @@ automatic key detection. Only enabled/solo-participating voices receive notes.
 The original two-value Manual/MIDI automation mapping is preserved. Read
 [EXPERIMENTAL_MODES.md](EXPERIMENTAL_MODES.md) for behaviour and listening checks.
 
-The actual JUCE editor is 840 × 640; tests can capture all four UI states with:
+The actual JUCE editor is 840 × 640; tests can capture its six UI states with:
 
 ```sh
 "build/MirrorIntegrationTests_artefacts/Release/MirrorIntegrationTests" "$PWD/ui-snapshots"
@@ -108,15 +119,31 @@ is not the final signed commercial installer.
 
 ## Build locally
 
-Requirements: macOS, Xcode or Xcode Command Line Tools, CMake 3.22+, and an
+Requirements: macOS, a selected working Xcode or Xcode Command Line Tools SDK,
+CMake 3.22+, and an
 internet connection on the first configure so CMake can fetch JUCE 9.0.1.
 
 ```sh
 xcode-select --install
-cmake -S . -B build -G Xcode
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+  -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+  -DMIRROR_BUILD_ID=local -DMIRROR_SOURCE_REVISION=uncommitted
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
+"build/MirrorVst3HostTests_artefacts/Release/MirrorVst3HostTests" \
+  "$PWD/build/Mirror_artefacts/Release/VST3/MIRROR.vst3"
 ```
+
+The Xcode generator (`-G Xcode`) requires the full Xcode application; it cannot
+use a Command Line Tools-only installation. CI uses Xcode and writes its run
+number and source commit into the plugin and `BUILD_INFO.txt`. A universal
+binary containing both architectures does not prove that tests ran on both;
+the QA artifact records the architecture actually used for execution.
+
+The VST3 executable independently scans, loads and processes the built bundle,
+checks MIDI/state and creates its editor. It is a host smoke test, not a complete
+third-party validator or a substitute for testing the target DAWs.
 
 AU, VST3 and Standalone artefacts are placed under
 `build/Mirror_artefacts/Release/`.

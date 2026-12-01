@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   build-macos:
-    name: Build, test and validate AU/VST3
+    name: Universal build, native tests and AU/VST3 smoke
     runs-on: macos-latest
 
     steps:
@@ -25,9 +25,24 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DMIRROR_BUILD_ID=ci-${{ github.run_number }}
+          -DMIRROR_SOURCE_REVISION=${{ github.sha }}
 
       - name: Build regression targets
-        run: cmake --build build --config Release --target MirrorDspSmokeTests MirrorAutoHarmonyTests MirrorAutoTransitionTests MirrorIntegrationTests --parallel
+        run: >
+          cmake --build build --config Release --target
+          MirrorDspSmokeTests MirrorAutoHarmonyTests MirrorAutoTransitionTests
+          MirrorProductQualityTests MirrorEnsembleEffectsTests MirrorPitchQualityTests
+          MirrorMidiTransitionTests MirrorHumanizeTests MirrorRealtimeSafetyTests
+          MirrorPitchTimingTests MirrorIntegrationTests --parallel
+
+      - name: Record executed architecture
+        shell: bash
+        run: |
+          cp build/MIRROR_BUILD_INFO.txt TEST_ENVIRONMENT.txt
+          echo "Tests executed on: $(uname -m)" >> TEST_ENVIRONMENT.txt
+          echo "CTest is native-only; the other universal slice requires its own test run." >> TEST_ENVIRONMENT.txt
+          sw_vers >> TEST_ENVIRONMENT.txt
 
       - name: Run DSP and full-processor regression tests
         run: ctest --test-dir build -C Release --output-on-failure
@@ -50,10 +65,11 @@ jobs:
           path: |
             build/Testing/Temporary/
             ui-snapshots/
+            TEST_ENVIRONMENT.txt
           if-no-files-found: warn
 
       - name: Build plugin bundles
-        run: cmake --build build --config Release --target Mirror_AU Mirror_VST3 Mirror_Standalone --parallel
+        run: cmake --build build --config Release --target Mirror_AU Mirror_VST3 Mirror_Standalone MirrorVst3HostTests --parallel
 
       - name: Stage plugin bundles
         shell: bash
@@ -72,6 +88,7 @@ jobs:
           test -d dist/MIRROR.vst3
           lipo dist/MIRROR.component/Contents/MacOS/MIRROR -verify_arch arm64 x86_64
           lipo dist/MIRROR.vst3/Contents/MacOS/MIRROR -verify_arch arm64 x86_64
+          cp TEST_ENVIRONMENT.txt dist/BUILD_INFO.txt
 
           if [ -z "$(find dist -mindepth 1 -maxdepth 1 -print -quit)" ]; then
             echo "No AU or VST3 bundle was produced."
@@ -86,6 +103,19 @@ jobs:
               codesign --force --deep --sign - "$bundle"
               codesign --verify --deep --strict --verbose=2 "$bundle"
             done
+
+      - name: Load staged VST3 in independent JUCE host
+        timeout-minutes: 3
+        shell: bash
+        run: '"build/MirrorVst3HostTests_artefacts/Release/MirrorVst3HostTests" "$PWD/dist/MIRROR.vst3" 2>&1 | tee VST3_HOST_SMOKE.txt'
+
+      - name: Preserve VST3 host smoke result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIRROR-VST3-smoke-${{ github.sha }}
+          path: VST3_HOST_SMOKE.txt
+          if-no-files-found: warn
 
       - name: Validate Audio Unit
         shell: bash

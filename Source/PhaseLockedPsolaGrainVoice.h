@@ -51,7 +51,7 @@ public:
             (int) std::lround((float) grainHop * safeStagger));
 
         // This is the source look-back needed by a new grain at the largest
-        // supported ratio.  At 48 kHz it is 1,737 samples (36.2 ms).  It does
+        // supported ratio. At 48 kHz it is 1,757 samples (36.6 ms). It does
         // not grow with the requested interval, so host PDC remains stable.
         fixedLatencySamples = kInterpolationSafetySamples
             + (int) std::ceil((double) (grainSize - 1)
@@ -159,16 +159,20 @@ public:
         // If the detector revises T, a sample-space phase still agrees with
         // every active reader; only its modulo operation uses the new period.
         synthesisPhaseSamples = 0.0;
+        // Choose ONE source epoch for the initial cohort. Independently
+        // choosing four crossings can pick different harmonics on a complex
+        // vowel; independently falling back to four ceilings on an unprimed
+        // buffer also gives four unrelated phases. Projecting one shared
+        // epoch keeps the same phase invariant as later grain renewals.
+        const double anchorCeiling = grainCeiling(writeHead, initialAgeForGrain(0), safeRatio);
+        const double anchorMarker = findPriorRisingMarker(vb, anchorCeiling, period);
+        const double anchor = markerIsValid(vb, anchorMarker) ? anchorMarker : anchorCeiling;
         for (int i = 0; i < kNumGrains; ++i)
         {
             age[i] = initialAgeForGrain(i);
             const double ceiling = grainCeiling(writeHead, age[i], safeRatio);
-            const double marker = findPriorRisingMarker(vb, ceiling, period);
-            // All primed grains begin at phase zero (a rising crossing).  The
-            // projection keeps each one in its own safe remaining-read range.
-            pos[i] = markerIsValid(vb, marker)
-                ? marker
-                : projectAtOrBefore(ceiling, ceiling, period);
+            // Every grain has the anchor's phase, inside its own safe range.
+            pos[i] = projectAtOrBefore(anchor, ceiling, period);
         }
 
         initialised = true;
@@ -288,7 +292,9 @@ private:
     static constexpr float kMaximumTrackedPitchHz = 2200.0f;
     static constexpr float kFallbackPitchHz = 180.0f;
     static constexpr float kMaximumPitchMarkSearchSeconds = 0.030f;
-    static constexpr int kInterpolationSafetySamples = 12;
+    // Reserve the largest Refined kernel's positive support even in Classic,
+    // so a live revision change cannot alter host PDC or read future input.
+    static constexpr int kInterpolationSafetySamples = 32;
     static constexpr float kActivationSeconds = 0.0075f;
     static constexpr float kMaximumMarkerPhaseResidual = 0.18f;
     static constexpr float kUnisonBridgeRatio = 2.0e-5f;
@@ -469,7 +475,7 @@ private:
     double sampleRate = 44100.0;
     int grainSize = 528;
     int grainHop = 132;
-    int fixedLatencySamples = 1593;
+    int fixedLatencySamples = 1613;
     int maxPitchMarkSearch = 1323;
     // Different processor voices use different sub-hop offsets. Their bounded
     // pitch-mark searches therefore no longer land on the same audio sample,

@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "BuildInfo.h"
 #include <utility>
 
 namespace
@@ -31,6 +32,17 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     engineQualityLabel.setColour(juce::Label::textColourId, kTextDim);
     engineQualityLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
     addAndMakeVisible(engineQualityLabel);
+    qualityRevisionBox.addItemList({ "Classic", "Enhanced" }, 1);
+    qualityRevisionBox.setComponentID("qualityRevision");
+    qualityRevisionBox.setTooltip("Classic keeps the previous MIDI glide and ensemble effects. Enhanced enables the latest harmony transitions, corrected space and full-travel style controls. Both receive shared pitch-mark and alignment fixes. New instances use Enhanced; presets keep your choice.");
+    addAndMakeVisible(qualityRevisionBox);
+    qualityRevisionAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "qualityRevision", qualityRevisionBox);
+    qualityRevisionLabel.setText("SOUND VERSION", juce::dontSendNotification);
+    qualityRevisionLabel.setComponentID("qualityRevisionLabel");
+    qualityRevisionLabel.setTooltip(qualityRevisionBox.getTooltip());
+    qualityRevisionLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
+    qualityRevisionLabel.setColour(juce::Label::textColourId, kTextDim);
+    addAndMakeVisible(qualityRevisionLabel);
     // U+042F is the Cyrillic capital Ya: the actual mirrored-R glyph used in
     // the wordmark, not a fragile font trick. Times New Roman has the glyph on
     // macOS; the fallbacks keep the logo legible if a host substitutes fonts.
@@ -47,7 +59,9 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     titleLabel.setFont(wordmarkFont.withExtraKerningFactor(0.13f));
     addAndMakeVisible(titleLabel);
 
-    creditLabel.setText("by Louis Gabriel", juce::dontSendNotification);
+    creditLabel.setText("by Louis Gabriel  /  " + juce::String(MirrorBuildInfo::version)
+        + " · " + MirrorBuildInfo::build, juce::dontSendNotification);
+    creditLabel.setTooltip("Source: " + juce::String(MirrorBuildInfo::revision));
     creditLabel.setJustificationType(juce::Justification::centredLeft);
     creditLabel.setColour(juce::Label::textColourId, kTextDim);
     creditLabel.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::italic)));
@@ -178,7 +192,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     // pretend to know which name the user last chose.
     presetBox.addItem("SELECT / CUSTOM", kPresetCustomId);
     presetBox.setComponentID("preset");
-    presetBox.setTooltip("Loads a ready-made harmony texture, including its Advanced settings. Your Key, Scale, Mode, Harmony Mix and Output are preserved; lead and individual voice levels can change.");
+    presetBox.setTooltip("Loads a ready-made harmony texture, including its Advanced settings. Key, Scale, Mode, Tracking Range, MIDI response, Sound Version, Harmony Mix and Output are preserved; lead and individual voice levels can change.");
     presetBox.addSeparator();
     presetBox.addItem("Glass Bloom", kFirstPresetId);
     presetBox.addItem("Fractured Light", kFirstPresetId + 1);
@@ -251,7 +265,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     midiVoicingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "midiVoicing", midiVoicingBox);
     midiVoicingBox.onChange = [this] { markPresetAsCustom(); };
-    midiVoicingBox.setTooltip("Spacing used when MIRROR expands repeated MIDI chord tones.");
+    midiVoicingBox.setTooltip("Close keeps the played register; Open spreads the chord using a drop-2 layout; Wide separates the lower and upper notes by octaves. Extra voices repeat chord tones.");
     midiVoicingLabel.setText("VOICING", juce::dontSendNotification);
     midiVoicingLabel.setTooltip(midiVoicingBox.getTooltip());
     midiVoicingLabel.setColour(juce::Label::textColourId, kTextDim);
@@ -359,25 +373,26 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     controlHelpLabel.setFont(juce::Font(juce::FontOptions(10.5f)));
     controlHelpLabel.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(controlHelpLabel);
+    diagnosticsButton.setComponentID("copyDiagnostics");
+    diagnosticsButton.setTooltip("Copies the build, sound version, audio setup and current controls to your clipboard for a useful test report.");
+    diagnosticsButton.onClick = [this]
+    {
+        juce::SystemClipboard::copyTextToClipboard(getDiagnosticSummary());
+        diagnosticsCopiedUntilMs = juce::Time::getMillisecondCounterHiRes() + 2500.0;
+        controlHelpLabel.setText("Plugin info copied. Paste it with your test notes.", juce::dontSendNotification);
+    };
+    addAndMakeVisible(diagnosticsButton);
     helpButton.setTooltip("Quick start and keyboard controls");
     helpButton.onClick = [this]
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "MIRROR · Quick start",
-            "MANUAL: choose Key / Scale, then intervals on the Voices page.\n"
-            "MIDI: route MIDI notes from your DAW to MIRROR. Key / Scale do not set played MIDI notes.\n\n"
-            "AUTO HARMONY: choose Key / Scale and sing or play. Auto chooses the harmony; it does not analyse your backing track.\n"
-            "RESPONSE: Slow holds through brief notes; Balanced is the middle ground; Fast follows shorter notes. Audio latency stays the same.\n\n"
-            "WARMTH (previously Glue): gentle saturation on the whole mix, including your lead. It is not a compressor.\n"
-            "VOICE COLOUR (previously Character): small tone, warmth and width differences between harmonies; no lead processing.\n"
-            "HUMANIZE: gentle pitch and level drift. WIDTH: harmony stereo position. SPACE: short reflections, not a long reverb.\n\n"
-            "SOURCE / INSTRUMENTS: for one melodic instrument, not chords. TRACKING RANGE guides vocal note detection; Full is a broad range, not automatic learning.\n\n"
-            "HARMONY MIX controls all generated voices together, without turning down the lead. "
-            "Use Lead Level for harmonies-only processing.\n\n"
-            "ADVANCED reveals each voice's tone, colour, timing and modulation. "
-            "Formant is gentle tone shaping, not independent formant resynthesis.\n\n"
-            "Double-click a control to reset it. Drag for continuous adjustment or click its value to type. "
-            "Tab selects controls; arrow keys adjust sliders. Hover a knob or its name for an explanation; the footer shows a short summary.\n\n"
-            "Development candidate · Instruments / Auto exploration.",
+            "MANUAL: choose Key / Scale, then Harmony intervals. MIDI: route notes from your DAW; played notes set the harmony.\n\n"
+            "AUTO: choose Key / Scale and sing or play. Response controls how quickly the harmony follows, without changing audio latency.\n\n"
+            "HARMONY MIX balances all harmonies together. Lead Level stays independent. ADVANCED opens individual tone, delay and modulation controls.\n\n"
+            "WARMTH colours the whole mix. VOICE COLOUR, HUMANIZE, WIDTH and SPACE shape the harmonies. Hover any control or its name for a plain-language explanation.\n\n"
+            "SOUND VERSION: Classic keeps previous MIDI and ensemble behavior; Enhanced enables the latest quality updates. Both receive shared pitch-mark and alignment fixes. Presets keep your choice.\n\n"
+            "Double-click to reset. Click a value to type. Tab selects controls; arrow keys adjust sliders. COPY INFO copies the build and settings for test notes.\n\n"
+            "Development candidate · " + juce::String(MirrorBuildInfo::version) + " / " + MirrorBuildInfo::build,
             "Got it", this);
     };
     addAndMakeVisible(helpButton);
@@ -411,6 +426,48 @@ MirrorAudioProcessorEditor::~MirrorAudioProcessorEditor()
 {
     stopTimer();
     setLookAndFeel(nullptr);
+}
+
+juce::String MirrorAudioProcessorEditor::getDiagnosticSummary() const
+{
+    const auto value = [this](const juce::String& id)
+    {
+        if (const auto* parameter = audioProcessor.apvts.getParameter(id))
+            return parameter->getCurrentValueAsText();
+        return juce::String("unavailable");
+    };
+    const bool midi = audioProcessor.apvts.getParameter("mode")->getValue() > 0.5f;
+    const bool automatic = !midi
+        && audioProcessor.apvts.getParameter("autoHarmony")->getValue() > 0.5f;
+    juce::String info = "MIRROR " + juce::String(MirrorBuildInfo::version)
+        + "\nBuild: " + MirrorBuildInfo::build + "\nSource revision: " + MirrorBuildInfo::revision
+        + "\nSound version: " + value("qualityRevision")
+        + "\nPitch engine: " + value("engineQuality")
+        + "\nMode: " + (midi ? "MIDI" : (automatic ? "Auto" : "Manual"))
+        + "\nSource: " + value("inputProfile")
+        + "\nSample rate: " + juce::String(audioProcessor.getSampleRate(), 0) + " Hz"
+        + "\nConfigured block size: " + juce::String(audioProcessor.getBlockSize()) + " samples"
+        + "\nReported latency: " + juce::String(audioProcessor.getLatencySamples()) + " samples"
+        + "\nLimiter reduction (last block): "
+            + juce::String(audioProcessor.currentLimiterReductionDb.load(std::memory_order_relaxed), 1) + " dB"
+        + "\nSleeping harmony readers: "
+            + juce::String(audioProcessor.currentSleepingVoiceCount.load(std::memory_order_relaxed))
+        + "\nOS: " + juce::SystemStats::getOperatingSystemName();
+    for (const auto* id : { "rootNote", "scaleType", "vocalRange", "harmonyStyle",
+                           "autoVoicing", "autoMotion", "midiVoicing", "midiInversion", "midiTiming",
+                           "midiVelocity", "freeze", "dry", "dryPitch", "humanize", "character",
+                           "spread", "ambience", "globalSaturation", "harmonyMix", "outputGain" })
+        info += "\n" + juce::String(id) + ": " + value(id);
+    for (int voice = 1; voice <= kNumHarmonyVoices; ++voice)
+    {
+        const auto suffix = juce::String(voice);
+        info += "\nVoice " + suffix + ": ";
+        for (const auto* id : { "voiceEnable", "voiceSolo", "voiceInterval", "voiceLevel", "voicePan",
+                               "voiceFormant", "voiceFineTune", "voiceTone", "voiceSaturation",
+                               "voiceMicroDelay", "voiceVibrato", "voiceVibratoRate" })
+            info += juce::String(id) + "=" + value(juce::String(id) + suffix) + "; ";
+    }
+    return info;
 }
 
 void MirrorAudioProcessorEditor::setupKnob(KnobWithLabel& k, const juce::String& paramId, const juce::String& labelText)
@@ -689,6 +746,8 @@ void MirrorAudioProcessorEditor::showPage(int pageIndex)
     mixSectionLabel.setVisible(false);
     engineQualityBox.setVisible(showMain);
     engineQualityLabel.setVisible(showMain);
+    qualityRevisionBox.setVisible(showMain);
+    qualityRevisionLabel.setVisible(showMain);
     mainPageButton.setToggleState(showMain, juce::dontSendNotification);
     harmonyPageButton.setToggleState(showHarmony, juce::dontSendNotification);
     updateModeDependentControls();
@@ -752,15 +811,14 @@ void MirrorAudioProcessorEditor::applyPreset(int presetIndex)
     };
 
     // A preset should be deterministic: reset the controls outside a voice
-    // column as well as the visible voice parameters. Key, Scale, Mode, Freeze
-    // and the MIDI routing choices deliberately remain untouched: they are live
+    // column as well as the visible voice parameters. Key, Scale, Mode, Freeze,
+    // Tracking Range, MIDI response and routing deliberately remain untouched: they are live
     // musical context, not a hidden part of a named texture.
     set("dryPan", 0.0f); set("dryFormant", 0.0f); set("dryPitch", 0.0f); set("dryWidth", 0.5f);
-    set("midiVelocity", 0.0f); set("globalSaturation", 0.04f); // Preserve master Output / Harmony Mix.
+    set("globalSaturation", 0.04f); // Preserve master Output / Harmony Mix.
     // These three legacy controls are deliberately fixed at unity in the DSP
     // for a coherent, tight default. Keep preset/UI state honest as well.
     set("harmony", 1.0f); set("tracking", 1.0f); set("glide", 1.0f);
-    setChoice("vocalRange", 0, 6);
     setChoice("harmonyStyle", 1, 4);
 
     switch (presetIndex)
@@ -873,6 +931,11 @@ void MirrorAudioProcessorEditor::configureValueDisplay(juce::Slider& slider, con
 
 void MirrorAudioProcessorEditor::updateContextHelp()
 {
+    if (juce::Time::getMillisecondCounterHiRes() < diagnosticsCopiedUntilMs)
+    {
+        controlHelpLabel.setText("Plugin info copied. Paste it with your test notes.", juce::dontSendNotification);
+        return;
+    }
     // Message-thread UI only. Walking up covers a slider's editable value
     // field as well as the control itself; labels carry the same explanation.
     const auto summaryFor = [this](juce::Component* c) -> juce::String
@@ -963,12 +1026,12 @@ void MirrorAudioProcessorEditor::paint(juce::Graphics& g)
         {
             const float x = 301.0f + (float)i*64;
             g.setColour(kAccent.withAlpha(0.10f));
-            g.fillRoundedRectangle(x, 474, 52, 5, 2);
+            g.fillRoundedRectangle(x, 488, 52, 5, 2);
             g.setColour(kAccent.withAlpha(0.85f));
-            g.fillRoundedRectangle(x, 474, 52*juce::jlimit(0.0f, 1.0f, displayLevels[(size_t)i]), 5, 2);
+            g.fillRoundedRectangle(x, 488, 52*juce::jlimit(0.0f, 1.0f, displayLevels[(size_t)i]), 5, 2);
             g.setFont(juce::Font(juce::FontOptions(10.0f)));
             g.setColour(kTextDim);
-            g.drawText("VOICE " + juce::String(i+1), (int)x, 484, 54, 16, juce::Justification::centred);
+            g.drawText("VOICE " + juce::String(i+1), (int)x, 497, 54, 12, juce::Justification::centred);
         }
     }
     else
@@ -1009,7 +1072,8 @@ void MirrorAudioProcessorEditor::resized()
     harmonyMixKnob.label.setBounds(42, 541, 158, 16);
     harmonyMixKnob.label.setJustificationType(juce::Justification::centredLeft);
     mixHintLabel.setBounds(42, 590, 534, 16);
-    controlHelpLabel.setBounds(25, 619, 790, 17);
+    controlHelpLabel.setBounds(25, 619, 672, 17);
+    diagnosticsButton.setBounds(712, 616, 104, 22);
     harmonyMixKnob.slider.setBounds(40, 558, 624, 30);
     outputGainKnob.label.setBounds(712, 540, 82, 16);
     outputGainKnob.slider.setBounds(710, 555, 86, 57);
@@ -1045,6 +1109,8 @@ void MirrorAudioProcessorEditor::resized()
         harmonyStyleBox.setBounds(430, 378, 120, 28);
         engineQualityLabel.setBounds(300, 417, 110, 24);
         engineQualityBox.setBounds(430, 416, 120, 28);
+        qualityRevisionLabel.setBounds(300, 456, 124, 24);
+        qualityRevisionBox.setBounds(430, 455, 120, 28);
         ambienceSectionLabel.setText("03  /  SPACE & COLOUR", juce::dontSendNotification);
         ambienceSectionLabel.setBounds(602, 190, 198, 22);
         knob(ambienceKnob, {606, 228, 90, 103});

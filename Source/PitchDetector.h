@@ -52,6 +52,11 @@ public:
             -juce::MathConstants<float>::twoPi * antiAliasHz / (float) inputRate);
         antiAliasCoeff = std::isfinite(nextAntiAliasCoeff)
             ? juce::jlimit(0.0f, 1.0f, nextAntiAliasCoeff) : 0.3f;
+        // Approximate low-frequency centroid of the causal anti-alias stages
+        // and decimation average, for informational estimate timestamps.
+        frontEndDelaySamples = 4.0 * (1.0 - (double) antiAliasCoeff)
+            / juce::jmax(1.0e-9, (double) antiAliasCoeff)
+            + 0.5 * (double) (decimationFactor - 1);
         // Preserve the original ~10.5 Hz DC rejection at every host rate.  A
         // fixed per-sample coefficient moved the corner above 45 Hz at 192 kHz
         // and could thin low voices before pitch analysis.
@@ -71,6 +76,9 @@ public:
         std::fill(cmnd.begin(), cmnd.end(), 1.0f);
 
         writePos = 0;
+        inputSampleCount = 0;
+        snapshotNewestInputSample = 0;
+        estimateSourcePosition = -1.0;
         hopCounter = 0;
         validHistorySamples = 0;
         decimationPhase = 0;
@@ -107,6 +115,7 @@ public:
     {
         if (!prepared)
             return;
+        ++inputSampleCount;
 
         // A bad host/input sample must not poison a recursive state and leave
         // the tracker unstable for the rest of a session.
@@ -167,6 +176,17 @@ public:
     float getConfidence() const { return lastConfidence; }
     std::uint32_t getRevision() const { return estimateRevision; }
     bool isPrimed() const { return validHistorySamples >= windowSize; }
+
+    // Revision changes apply to the NEXT complete analysis frame. Never mix
+    // two difference-function layouts inside an in-progress sliced analysis,
+    // and never clear live input history for a user-facing quality switch.
+    void setEnhancedTracking(bool enabled) { enhancedTracking = enabled; }
+
+    // Representative source-pair centre, in zero-based input sample positions,
+    // for the last valid estimate. This includes the analysis frame location
+    // and approximate front-end delay; it is not an exact note-onset timestamp
+    // or a promise that every active synthesis grain reads that same instant.
+    double getEstimateSourcePosition() const { return estimateSourcePosition; }
 
     void setVocalRange(int range)
     {
@@ -235,6 +255,10 @@ private:
         // writePos points to the oldest element once the ring is full. Freeze
         // it and the range for a self-consistent frame while new audio arrives.
         snapshotWritePos = writePos;
+        // A queued frame can begin between decimated writes. Its newest
+        // history sample belongs to the last completed decimation group.
+        snapshotNewestInputSample = inputSampleCount - 1 - (std::uint64_t) decimationPhase;
+        frameEnhancedTracking = enhancedTracking;
         // Lock down the oldest sample before the live ring can overwrite that
         // slot on a following decimated input sample. The remaining copy stays
         // work-sliced exactly as before.
@@ -289,6 +313,12 @@ private:
         }
 
         candidate = suppressTransientOctaveJump(candidate, confidence);
+        const double pairCentre = 0.5 * (double) (frameUsable - 1)
+            + (frameEnhancedTracking ? (double) frameMaxTau - 0.5 * (double) betterTau
+                                     : 0.5 * (double) betterTau);
+        estimateSourcePosition = (double) snapshotNewestInputSample
+            - ((double) (windowSize - 1) - pairCentre) * (double) decimationFactor
+            - frontEndDelaySamples;
         candidate = juce::jlimit(frameMinHz, frameMaxHz, candidate);
         trackedFrequency = candidate;
         const float response = confidence > 0.78f ? 0.40f : 0.22f;
@@ -328,8 +358,10 @@ private:
                     continue;
                 }
 
-                // Keep a common analysis region for all lags. This matches
-                // the prior detector's bias-resistant YIN calculation exactly.
+                // Every lag uses the same number of pairs. Classic preserves
+                // the original common region. Enhanced aligns each pair set's
+                // right edge to the most recent sample, rather than ignoring
+                // up to (maxTau - tau) newer samples for higher input notes.
                 frameMinTau = juce::jlimit(2, maxLag - 3,
                     (int) std::floor((float) analysisSampleRate / frameMaxHz) - 1);
                 frameMaxTau = juce::jlimit(frameMinTau + 2, maxLag - 1,
@@ -348,8 +380,10 @@ private:
             {
                 while (budget > 0 && differenceTau <= frameMaxTau)
                 {
-                    const float difference = frame[(size_t) differenceIndex]
-                        - frame[(size_t) (differenceIndex + differenceTau)];
+                    const int recentOffset = frameEnhancedTracking
+                        ? frameMaxTau - differenceTau : 0;
+                    const float difference = frame[(size_t) (differenceIndex + recentOffset)]
+                        - frame[(size_t) (differenceIndex + recentOffset + differenceTau)];
                     differenceSum += difference * difference;
                     ++differenceIndex;
                     --budget;
@@ -425,6 +459,7 @@ private:
         {
             lastFrequency = 0.0f;
             trackedFrequency = 0.0f;
+            estimateSourcePosition = -1.0;
             pendingOctaveFrequency = 0.0f;
             pendingOctaveFrames = 0;
         }
@@ -510,4 +545,7 @@ private:
     float cmndRunningSum = 0.0f;
     int scanTau = 2;
     bool prepared = false;
+    bool enhancedTracking = false, frameEnhancedTracking = false;
+    std::uint64_t inputSampleCount = 0, snapshotNewestInputSample = 0;
+    double estimateSourcePosition = -1.0, frontEndDelaySamples = 0.0;
 };

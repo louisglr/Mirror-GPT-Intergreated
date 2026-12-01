@@ -45,9 +45,9 @@ private:
     int remaining = 0, rampSamples = 88;
 };
 
-// The normal reader remains canonical, so Manual/MIDI can use its original
-// path unchanged. A prepared second reader is clocked ONLY during an 8 ms
-// Auto note change; at completion its fixed playback state is adopted by the
+// The normal reader remains canonical, so Manual/Classic MIDI can retain
+// their original path. A prepared second reader is clocked only during an
+// 8 ms Auto/Enhanced MIDI note change; at completion its state is adopted by the
 // normal reader. No allocation, lookahead or unbounded queue is introduced.
 class AutoHarmonyVoice
 {
@@ -74,7 +74,7 @@ public:
     float getTargetFrequency() const { return fading ? incomingHz : activeHz; }
     int getFadeSamples() const { return fadeSamples; }
 
-    // Entering Auto from an already-audible legacy voice must begin at its
+    // Entering a bounded mode from an already-audible legacy voice starts at its
     // REAL current ratio, not a stale/default Auto note. The first valid Auto
     // target then takes the same bounded crossfade as any later note change.
     void seedFromCurrentRatio(float ratio, float ratioSourceHz, float modulation)

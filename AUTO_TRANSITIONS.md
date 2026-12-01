@@ -1,5 +1,11 @@
 # Auto transition fix — 2026-11-12
 
+This is the historical implementation/test note for Build 43. That build later
+passed its native CI gate. The 2026-12-01 local follow-up extends bounded
+transitions to Enhanced MIDI, improves source tracking and resampling, and
+adds further tests. See RELEASE_STATUS.md for current evidence and limitations;
+the native requirements recorded below describe the earlier stage.
+
 ## Scope
 
 - Remove the 32 ms exponential smoothing of Auto's complete target/source

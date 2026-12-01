@@ -35,12 +35,14 @@ void stateTests()
     set(p, "autoHarmony", 1);
     set(p, "autoVoicing", 2);
     set(p, "autoMotion", 0);
+    set(p, "qualityRevision", 1);
     juce::MemoryBlock data;
     p.getStateInformation(data);
     MirrorAudioProcessor restored;
     restored.setStateInformation(data.getData(), (int)data.getSize());
     check(std::abs(get(restored, "harmonyMix") - 0.37f) < 0.001f, "mix state round-trip");
     check(get(restored, "engineQuality") == 1, "engine state round-trip");
+    check(get(restored, "qualityRevision") == 1, "sound version state round-trip");
     check(get(restored, "rootNote") == 8, "key state round-trip");
     check(get(restored, "inputProfile") == 1 && get(restored, "autoHarmony") == 1
         && get(restored, "autoVoicing") == 2 && get(restored, "autoMotion") == 0, "Auto / Instruments state round-trip");
@@ -49,6 +51,7 @@ void stateTests()
     auto old = p.apvts.copyState();
     old.removeChild(old.getChildWithProperty("id", "harmonyMix"), nullptr);
     old.removeChild(old.getChildWithProperty("id", "engineQuality"), nullptr);
+    old.removeChild(old.getChildWithProperty("id", "qualityRevision"), nullptr);
     for (const auto* id : { "inputProfile", "autoHarmony", "autoVoicing", "autoMotion" })
         old.removeChild(old.getChildWithProperty("id", id), nullptr);
     auto xml = old.createXml();
@@ -56,6 +59,7 @@ void stateTests()
     restored.setStateInformation(data.getData(), (int)data.getSize());
     check(get(restored, "harmonyMix") == 1, "old session must restore unity mix");
     check(get(restored, "engineQuality") == 0, "old session must restore Original engine");
+    check(get(restored, "qualityRevision") == 0, "old session must restore Classic sound version");
     check(get(restored, "inputProfile") == 0 && get(restored, "autoHarmony") == 0,
           "old session inherited Instruments / Auto from a used instance");
     const char junk[] = "not plugin state";
@@ -218,6 +222,16 @@ void uiTests(const juce::File& snapshots)
     const auto beforeEditor = p.apvts.copyState();
     std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
     check(beforeEditor.isEquivalentTo(p.apvts.copyState()), "opening the renamed UI changed audio parameters");
+    auto* soundVersion = dynamic_cast<juce::ComboBox*>(component(*editor, "qualityRevision"));
+    check(soundVersion && soundVersion->getNumItems() == 2 && soundVersion->getSelectedId() == 2,
+          "new instance does not expose Enhanced sound version");
+    auto* actualEditor = dynamic_cast<MirrorAudioProcessorEditor*>(editor.get());
+    const auto beforeDiagnostic = p.apvts.copyState();
+    const juce::String diagnostic = actualEditor ? actualEditor->getDiagnosticSummary() : juce::String {};
+    check(diagnostic.contains("MIRROR") && diagnostic.containsIgnoreCase("latency")
+        && diagnostic.containsIgnoreCase("mode") && diagnostic.containsIgnoreCase("source"),
+          "support diagnostic omits essential build/audio context");
+    check(beforeDiagnostic.isEquivalentTo(p.apvts.copyState()), "reading diagnostic changed sound state");
     auto* help = dynamic_cast<juce::Label*>(component(*editor, "controlHelp"));
     check(help && help->isVisible(), "plain-language help footer missing");
     for (auto pair : { std::make_pair("globalSaturation", "WARMTH"),
@@ -314,12 +328,177 @@ void uiTests(const juce::File& snapshots)
     capture("auto-voices.png");
     click(*editor,"MAIN");
     set(p, "rootNote", 9); set(p, "scaleType", 2);
+    set(p, "vocalRange", 3); set(p, "midiVelocity", 0.73f);
     auto* preset = dynamic_cast<juce::ComboBox*>(component(*editor, "preset"));
     check(preset != nullptr, "preset selector missing");
     if (preset) preset->setSelectedId(2, juce::sendNotificationSync);
     check(get(p,"rootNote") == 9 && get(p,"scaleType") == 2, "preset overwrote musical context");
     check(std::abs(get(p,"harmonyMix")-0.42f) < 0.001f, "preset overwrote master mix");
     check(get(p,"inputProfile") == 1 && get(p,"autoHarmony") == 1, "preset overwrote Source / Auto context");
+    check(get(p,"vocalRange") == 3 && std::abs(get(p,"midiVelocity") - 0.73f) < 0.001f,
+          "preset overwrote Tracking Range or MIDI Velocity performance context");
+}
+
+void mutedVoiceIsolationTest()
+{
+    MirrorAudioProcessor one, four;
+    for (auto* p : { &one, &four })
+    {
+        set(*p, "qualityRevision", 1); set(*p, "dry", 0); set(*p, "humanize", 0);
+        set(*p, "ambience", 0); set(*p, "character", 0); set(*p, "globalSaturation", 0);
+        set(*p, "voiceLevel1", 0.65f); set(*p, "voicePan1", -0.75f);
+        for (int voice = 2; voice <= 4; ++voice) set(*p, "voiceLevel" + juce::String(voice), 0);
+        prepare(*p, 64);
+    }
+    for (int voice = 2; voice <= 4; ++voice) set(one, "voiceEnable" + juce::String(voice), 0);
+    juce::AudioBuffer<float> a(2,64), b(2,64);
+    double difference = 0.0, energy = 0.0;
+    for (int block = 0; block < 700; ++block)
+    {
+        for (int n = 0; n < 64; ++n)
+        {
+            const float x = 0.12f * std::sin((float) (block * 64 + n)
+                * juce::MathConstants<float>::twoPi * 220.0f / 48000.0f);
+            for (int ch = 0; ch < 2; ++ch) { a.setSample(ch,n,x); b.setSample(ch,n,x); }
+        }
+        juce::MidiBuffer ma, mb;
+        one.processBlock(a,ma); four.processBlock(b,mb);
+        if (block < 300) continue;
+        for (int ch = 0; ch < 2; ++ch) for (int n = 0; n < 64; ++n)
+        {
+            difference += std::abs(a.getSample(ch,n) - b.getSample(ch,n));
+            energy += std::abs(a.getSample(ch,n));
+        }
+    }
+    check(energy > 1.0, "muted voice comparison contains no audible signal");
+    check(difference < 0.001, "zero-level voices still change audible bus width or saturation");
+}
+
+void silenceWakeTest()
+{
+    MirrorAudioProcessor p;
+    set(p, "qualityRevision", 1); set(p, "dry", 0); set(p, "humanize", 0);
+    prepare(p,64);
+    juce::AudioBuffer<float> audio(2,64);
+    for (int block = 0; block < 700; ++block)
+    { audio.clear(); juce::MidiBuffer midi; p.processBlock(audio,midi); }
+    check(p.currentSleepingVoiceCount.load() == 4, "harmony readers did not sleep after released input silence");
+    double energy = 0.0;
+    for (int block = 0; block < 500; ++block)
+    {
+        for (int n = 0; n < 64; ++n)
+        {
+            const float x = 0.10f * std::sin((float) (block * 64 + n)
+                * juce::MathConstants<float>::twoPi * 220.0f / 48000.0f);
+            audio.setSample(0,n,x); audio.setSample(1,n,x);
+        }
+        juce::MidiBuffer midi; p.processBlock(audio,midi);
+        for (int ch = 0; ch < 2; ++ch) for (int n = 0; n < 64; ++n)
+        {
+            const float x = audio.getSample(ch,n);
+            check(std::isfinite(x) && std::abs(x) < 0.986f, "waking harmony readers emitted invalid audio");
+            energy += (double)x*x;
+        }
+    }
+    check(p.currentSleepingVoiceCount.load() == 0 && energy > 0.01,
+          "harmony readers did not wake with an audible new phrase");
+}
+
+void midiAudioPitchTest(double rate, int timing)
+{
+    MirrorAudioProcessor p;
+    set(p,"qualityRevision",1); set(p,"mode",1); set(p,"midiTiming",(float)timing);
+    set(p,"dry",0); set(p,"humanize",0); set(p,"ambience",0); set(p,"globalSaturation",0);
+    set(p,"voiceFineTune1",0); set(p,"voiceMicroDelay1",0); set(p,"voiceVibrato1",0);
+    for(int voice=2;voice<=4;++voice) set(p,"voiceEnable"+juce::String(voice),0);
+    prepare(p,64,rate);
+    const int changeBlock=(int)std::ceil(rate*.5/64.0);
+    const int totalBlocks=changeBlock+(int)std::ceil(rate*.2/64.0);
+    std::vector<float> output((size_t)totalBlocks*64);
+    juce::AudioBuffer<float> audio(2,64);
+    double phase=0;
+    for(int block=0;block<totalBlocks;++block)
+    {
+        for(int n=0;n<64;++n)
+        {
+            const float x=.12f*(float)std::sin(phase);
+            phase=std::fmod(phase+juce::MathConstants<double>::twoPi*220.0/rate,
+                            juce::MathConstants<double>::twoPi);
+            audio.setSample(0,n,x); audio.setSample(1,n,x);
+        }
+        juce::MidiBuffer midi;
+        if(block==0) midi.addEvent(juce::MidiMessage::noteOn(1,57,0.8f),0);
+        if(block==changeBlock)
+        {
+            midi.addEvent(juce::MidiMessage::noteOff(1,57),0);
+            midi.addEvent(juce::MidiMessage::noteOn(1,69,0.8f),0);
+        }
+        p.processBlock(audio,midi);
+        for(int n=0;n<64;++n) output[(size_t)block*64+(size_t)n]=audio.getSample(0,n);
+    }
+    const int event=changeBlock*64+(timing==1?p.getLatencySamples():0);
+    const int first=event+(int)std::lround(rate*.030),last=event+(int)std::lround(rate*.120);
+    int count=0;
+    double firstCross=0,lastCross=0,energy=0;
+    for(int n=first;n<last && n<(int)output.size();++n)
+    {
+        const float a=output[(size_t)n-1],b=output[(size_t)n];
+        check(std::isfinite(b),"MIDI audio retarget produced invalid samples");
+        energy+=(double)b*b;
+        if(a<=0 && b>0)
+        {
+            lastCross=(double)n-1-(double)a/(double)(b-a);
+            if(count++==0) firstCross=lastCross;
+        }
+    }
+    const double measured=count>3?(count-1)*rate/(lastCross-firstCross):0;
+    const double error=measured>0?std::abs(1200.0*std::log2(measured/440.0)):9999.0;
+    std::cout<<"Full processor MIDI "<<rate<<" / "<<timing<<": "<<error<<" ct\n";
+    check(energy>0.001 && error<35.0,"Enhanced MIDI renders an audible old glide after its bounded transition");
+}
+
+void midiBlockSizeTest()
+{
+    const auto render = [](int blockSize)
+    {
+        MirrorAudioProcessor p;
+        set(p,"qualityRevision",1); set(p,"mode",1); set(p,"midiTiming",0);
+        set(p,"dry",0); set(p,"humanize",0); set(p,"ambience",0.3f);
+        set(p,"midiVoicing",0); set(p,"midiInversion",1);
+        for(int voice=2;voice<=4;++voice) set(p,"voiceEnable"+juce::String(voice),0);
+        prepare(p,blockSize);
+        constexpr int total=49152,change=18017;
+        std::vector<float> output((size_t)total);
+        juce::AudioBuffer<float> audio(2,blockSize);
+        for(int start=0;start<total;start+=blockSize)
+        {
+            for(int n=0;n<blockSize;++n)
+            {
+                const double phase=juce::MathConstants<double>::twoPi*220.0*(start+n)/48000.0;
+                const float x=.10f*(float)(std::sin(phase)+.22*std::sin(phase*3));
+                audio.setSample(0,n,x); audio.setSample(1,n,x);
+            }
+            juce::MidiBuffer midi;
+            if(start==0) midi.addEvent(juce::MidiMessage::noteOn(1,57,0.8f),0);
+            if(change>=start && change<start+blockSize)
+            {
+                midi.addEvent(juce::MidiMessage::noteOff(1,57),change-start);
+                midi.addEvent(juce::MidiMessage::noteOn(1,69,0.8f),change-start);
+            }
+            p.processBlock(audio,midi);
+            for(int n=0;n<blockSize;++n) output[(size_t)start+(size_t)n]=audio.getSample(0,n);
+        }
+        return output;
+    };
+    const auto small=render(64),large=render(512);
+    double error=0,energy=0;
+    for(size_t n=0;n<small.size();++n)
+    {
+        error=std::max(error,(double)std::abs(small[n]-large[n]));
+        energy+=(double)small[n]*small[n];
+    }
+    std::cout<<"MIDI buffer-size maximum difference: "<<error<<'\n';
+    check(energy>.01 && error<1.0e-5,"Enhanced MIDI timbre/timing depends on host callback size");
 }
 
 void autoInstrumentTests(double rate)
@@ -424,6 +603,10 @@ int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     stateTests(); mixTests(); midiTests(0); midiTests(1); bypassLatencyTest();
+    mutedVoiceIsolationTest(); silenceWakeTest();
+    midiBlockSizeTest();
+    for(double rate : {44100.0,48000.0,96000.0})
+        for(int timing : {0,1}) midiAudioPitchTest(rate,timing);
     automationStressTest(44100); automationStressTest(48000); automationStressTest(96000);
     autoInstrumentTests(44100); autoInstrumentTests(48000); autoInstrumentTests(96000);
     autoFastNoteTests(44100); autoFastNoteTests(48000); autoFastNoteTests(96000);

@@ -20,6 +20,8 @@
 #include "MidiNoteState.h"
 #include "AutoHarmonyPlanner.h"
 #include "AutoHarmonyVoice.h"
+#include "EnsembleEffects.h"
+#include "EnsembleStyle.h"
 
 static constexpr int kNumHarmonyVoices = 4;
 static constexpr int kMaxHeldNotes = 8;
@@ -183,6 +185,7 @@ public:
     }
 
     void reset() { gain = 1.0f; }
+    float getCurrentGain() const noexcept { return gain; }
 
     void process(float& left, float& right)
     {
@@ -254,6 +257,8 @@ public:
     std::array<std::atomic<float>, kNumHarmonyVoices> currentVoiceVisualLevels {};
     std::array<std::atomic<int>, kNumHarmonyVoices> currentHarmonyNotes {};
     std::atomic<int> currentAutoChordDegree { -1 };
+    std::atomic<int> currentSleepingVoiceCount { 0 };
+    std::atomic<float> currentLimiterReductionDb { 0.0f };
 
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
@@ -287,6 +292,7 @@ private:
         std::atomic<float>* harmony = nullptr;
         std::atomic<float>* harmonyMix = nullptr;
         std::atomic<float>* engineQuality = nullptr;
+        std::atomic<float>* qualityRevision = nullptr;
         std::atomic<float>* inputProfile = nullptr;
         std::atomic<float>* autoHarmony = nullptr;
         std::atomic<float>* autoVoicing = nullptr;
@@ -319,6 +325,7 @@ private:
     std::array<float, kNumHarmonyVoices> autoFrequencies {};
     int autoRevisionSamples = 0;
     bool lastAutoEnabled = false;
+    bool enhancedQuality = true;
     int instrumentBaseMidi = 69;
     float instrumentBaseFrequency = 440.0f;
 
@@ -342,14 +349,20 @@ private:
     StereoSafetyLimiter outputLimiter;
     std::array<HumanizeWalker, kNumHarmonyVoices> harmonyHumanize;
     std::array<MicroDelayLine, kNumHarmonyVoices> harmonyMicroDelay;
+    std::array<MirrorEnsemble::MicroDelayLine, kNumHarmonyVoices> enhancedMicroDelay;
     std::array<float, kNumHarmonyVoices> voiceRatioSmoothed;
     std::array<float, kNumHarmonyVoices> voiceVibratoPhase;
     std::array<float, kNumHarmonyVoices> voiceLastMidi;
     std::array<bool, kNumHarmonyVoices> voiceDspWasRunning {};
+    std::array<int, kNumHarmonyVoices> voiceFilterNotes {};
+    int silentInputSamples = 0;
+    int silenceSleepSamples = 12000;
+    int formantControlPhase = 0;
     int lastStableBaseMidi = 69;
     std::uint32_t lastHandledPitchRevision = 0;
 
     SimpleAllpass ambienceApL1, ambienceApL2, ambienceApR1, ambienceApR2;
+    MirrorEnsemble::SimpleAllpass enhancedApL1, enhancedApL2, enhancedApR1, enhancedApR2;
 
     std::array<int, kMaxHeldNotes> heldNotes {};
     std::array<float, kMaxHeldNotes> heldNoteVelocities {};
@@ -426,6 +439,9 @@ private:
 
     juce::SmoothedValue<float> dryLevelSmoothed, harmonyLevelSmoothed, dryWidthSmoothed, outputGainSmoothed;
     juce::SmoothedValue<float> engineRefinementSmoothed;
+    juce::SmoothedValue<float> qualityBlendSmoothed;
+    std::array<float, kNumHarmonyVoices> velocityGains { 1.0f, 1.0f, 1.0f, 1.0f };
+    float velocitySmoothingCoeff = 0.002f;
     juce::SmoothedValue<float> inputProfileSmoothed;
     juce::SmoothedValue<float> dryPanGainLSmoothed, dryPanGainRSmoothed;
     juce::SmoothedValue<float> dryPitchSemitonesSmoothed, midiVelocitySmoothed;

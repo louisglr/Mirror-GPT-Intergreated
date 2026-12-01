@@ -16,6 +16,8 @@ case "$MIRROR_LEGAL_DIRECTORY" in /*) ;; *) exit 2 ;; esac
 
 mirror_root="$(cd "$(dirname "$0")/.." && pwd)"
 mirror_build="$mirror_root/build"
+mirror_cache_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$mirror_build/CMakeCache.txt")"
+test "$mirror_cache_source" = "$mirror_root"
 mirror_au="$mirror_build/Mirror_artefacts/Release/AU/MIRROR.component"
 mirror_vst="$mirror_build/Mirror_artefacts/Release/VST3/MIRROR.vst3"
 test -d "$mirror_au"
@@ -24,8 +26,17 @@ for mirror_legal in EULA.txt PRIVACY.txt THIRD_PARTY_NOTICES.txt SUPPORT.txt; do
     test -s "$MIRROR_LEGAL_DIRECTORY/$mirror_legal"
 done
 
+# Rebuild from the selected checkout before testing, so an old successful build
+# cannot silently be repackaged after the source has changed.
+cmake --build "$mirror_build" --config Release --target \
+    Mirror_AU Mirror_VST3 MirrorDspSmokeTests MirrorAutoHarmonyTests \
+    MirrorAutoTransitionTests MirrorProductQualityTests MirrorEnsembleEffectsTests \
+    MirrorPitchQualityTests MirrorMidiTransitionTests MirrorHumanizeTests MirrorRealtimeSafetyTests \
+    MirrorPitchTimingTests MirrorIntegrationTests MirrorVst3HostTests --parallel
 # Gate on tests again, against this exact local build.
 ctest --test-dir "$mirror_build" -C Release --output-on-failure
+"$mirror_build/MirrorVst3HostTests_artefacts/Release/MirrorVst3HostTests" "$mirror_vst"
+test -s "$mirror_build/MIRROR_BUILD_INFO.txt"
 mirror_version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$mirror_au/Contents/Info.plist")"
 test "$mirror_version" = "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$mirror_vst/Contents/Info.plist")"
 mirror_stage="$(mktemp -d "${TMPDIR:-/tmp}/mirror-release.XXXXXX")"
@@ -48,6 +59,7 @@ for mirror_legal in EULA.txt PRIVACY.txt THIRD_PARTY_NOTICES.txt SUPPORT.txt; do
     cp "$MIRROR_LEGAL_DIRECTORY/$mirror_legal" "$mirror_docs/$mirror_legal"
 done
 cp "$mirror_root/QUICK_START.md" "$mirror_docs/QUICK_START.md"
+cp "$mirror_build/MIRROR_BUILD_INFO.txt" "$mirror_docs/BUILD_INFO.txt"
 
 mirror_package="$mirror_stage/MIRROR-$mirror_version.pkg"
 pkgbuild --root "$mirror_payload" --identifier com.louisgabriel.mirror.installer \

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <vector>
 #include <cmath>
 #include <juce_core/juce_core.h>
@@ -18,6 +19,9 @@ public:
         size = juce::jmax(1024, (int) (safeRate * (double) safeSeconds));
         buf.assign((size_t) size, 0.0f);
         buildResampleKernels();
+        buildEnhancedResampleKernels();
+        qualityTransitionStep = 1.0f / (float) juce::jmax(1,
+            (int) std::lround(safeRate * 0.020));
         reset();
     }
 
@@ -30,7 +34,14 @@ public:
     {
         writeHead = 0;
         validSamples = 0;
+        enhancedResamplingBlend = enhancedResamplingTarget ? 1.0f : 0.0f;
+        enhancedKernelConfiguration.sourceIncrement = -1.0f;
     }
+
+    // Called at block boundaries. Tables are prepared in advance; switching
+    // revisions crossfades for 20 ms while write() advances the common clock.
+    // Original interpolation stays unchanged regardless of this switch.
+    void setEnhancedResampling(bool enabled) { enhancedResamplingTarget = enabled; }
 
     void write(float x)
     {
@@ -40,6 +51,12 @@ public:
         buf[(size_t) wrapIndex(writeHead)] = std::isfinite(x) ? x : 0.0f;
         ++writeHead;
         validSamples = juce::jmin(size, validSamples + 1);
+        if (enhancedResamplingTarget)
+            enhancedResamplingBlend = juce::jmin(1.0f,
+                enhancedResamplingBlend + qualityTransitionStep);
+        else
+            enhancedResamplingBlend = juce::jmax(0.0f,
+                enhancedResamplingBlend - qualityTransitionStep);
     }
 
     float readInterpolated(double absPos) const
@@ -69,6 +86,27 @@ public:
     // quickly than real time.  The kernels are made in prepare(), so this is
     // allocation-free and deterministic on the audio thread.
     float readBandLimited(double absPos, float sourceIncrement, float refinement = 0.0f) const
+    {
+        if (!std::isfinite(absPos) || !std::isfinite(sourceIncrement) || size <= 0)
+            return 0.0f;
+        const float safeRefinement = std::isfinite(refinement)
+            ? juce::jlimit(0.0f, 1.0f, refinement) : 0.0f;
+        const float qualityMix = enhancedResamplingBlend * safeRefinement;
+        if (qualityMix <= 0.0f || enhancedResampleKernels.empty())
+            return readLegacyBandLimited(absPos, sourceIncrement, refinement);
+
+        const float enhanced = readEnhancedBandLimited(absPos, sourceIncrement);
+        if (qualityMix >= 1.0f)
+            return enhanced;
+        const float legacy = readLegacyBandLimited(absPos, sourceIncrement, refinement);
+        const float output = legacy + qualityMix * (enhanced - legacy);
+        return std::isfinite(output) ? output : 0.0f;
+    }
+
+private:
+    // Preserve the established Original / Classic-Refined coefficients,
+    // threshold and arithmetic, including old-session interpolation choices.
+    float readLegacyBandLimited(double absPos, float sourceIncrement, float refinement) const
     {
         if (!std::isfinite(absPos) || !std::isfinite(sourceIncrement) || size <= 0)
             return 0.0f;
@@ -132,10 +170,11 @@ public:
         return std::isfinite(output) ? output : 0.0f;
     }
 
+public:
     // Pitch marks use a tiny five-point binomial low-pass before finding the
-    // crossing.  It makes the marker follow the vocal fundamental rather than
-    // an arbitrary high-frequency/formant zero crossing, without adding state,
-    // latency or an allocation on the audio thread.
+    // crossing. It suppresses very high frequency crossings; it is not a
+    // fundamental extractor. The synthesiser also checks phase consistency
+    // against its active grains before accepting a new mark.
     double findRisingPitchMarkAtOrBefore(double absPos, int searchRadius) const
     {
         if (!std::isfinite(absPos) || size <= 0 || validSamples < 5)
@@ -189,10 +228,35 @@ public:
             return false;
 
         const long long upperIndex = (long long) std::ceil(marker);
+        // All samples of both centred five-point windows must belong to this
+        // timeline. Zero padding at an unprimed/reset boundary is not a mark.
+        const long long oldestRetained = writeHead - (long long) validSamples;
+        if (upperIndex - 3 < oldestRetained || upperIndex + 2 >= writeHead)
+            return false;
         const float before = pitchMarkSample(upperIndex - 1);
         const float after = pitchMarkSample(upperIndex);
-        return std::isfinite(before) && std::isfinite(after)
-            && before <= 0.0f && after > 0.0f && after - before > 1.0e-9f;
+        if (!std::isfinite(before) || !std::isfinite(after) || before > 0.0f)
+            return false;
+        if (after > 0.0f && after - before > 1.0e-9f)
+        {
+            const double crossing = (double) (upperIndex - 1)
+                - (double) before / (double) (after - before);
+            // A failed bounded search returns the requested position. Merely
+            // sharing a rising sample interval does not make that fallback a
+            // genuine crossing, especially if the real crossing was later.
+            return std::abs(marker - crossing) <= 1.0e-5;
+        }
+
+        // A search interpolates [0, positive] to the exact integer position
+        // of the zero sample (also the end of a zero plateau). ceil(marker)
+        // then points AT zero, so validate the following interval as well.
+        if (marker == (double) upperIndex && after == 0.0f
+            && upperIndex + 3 < writeHead)
+        {
+            const float next = pitchMarkSample(upperIndex + 1);
+            return std::isfinite(next) && next > 1.0e-9f;
+        }
+        return false;
     }
 
     // Find a nearby rising zero crossing to use as a lightweight pitch mark.
@@ -271,6 +335,17 @@ private:
     static constexpr int kResamplePhases = 128;
     static constexpr int kResampleCutoffBands = 24;
     static constexpr float kMinimumResampleCutoff = 0.25f;
+    static constexpr int kEnhancedMaximumTaps = 64;
+    static constexpr int kEnhancedCutoffBands = 48;
+    static constexpr float kEnhancedMinimumCutoff = 0.20f;
+
+    struct EnhancedKernelConfiguration
+    {
+        float sourceIncrement = -1.0f;
+        float bandFraction = 0.0f;
+        int firstTap = 0, lastTap = 0;
+        size_t bandOffset0 = 0, bandOffset1 = 0;
+    };
 
     static float sinc(float x)
     {
@@ -284,11 +359,89 @@ private:
             * (size_t) kResampleTaps;
     }
 
+    static size_t enhancedKernelOffsetFor(int band, int phase)
+    {
+        return ((size_t) band * (size_t) kResamplePhases + (size_t) phase)
+            * (size_t) kEnhancedMaximumTaps;
+    }
+
+    float readEnhancedBandLimited(double absPos, float sourceIncrement) const
+    {
+        const float transition = juce::jlimit(0.0f, 1.0f,
+            (sourceIncrement - 1.05f) / 0.05f);
+        const float blend = transition * transition * (3.0f - 2.0f * transition);
+        if (blend <= 0.0f)
+            return readInterpolated(absPos);
+
+        // All four grains of a voice share a ratio. Cache only the most recent
+        // cutoff calculation, so the per-grain reads need phase interpolation
+        // and a bounded dot product, without a lookup/queue or an allocation.
+        auto& configuration = enhancedKernelConfiguration;
+        if (configuration.sourceIncrement != sourceIncrement)
+        {
+            const float ratio = juce::jlimit(1.0f, 4.0f, sourceIncrement);
+            // Reserve a transition band below output Nyquist. At 2x/4x the
+            // guard is 0.88/0.82, rather than centring a 12-tap transition at
+            // Nyquist where its first aliased components were barely reduced.
+            const float guard = 0.76f + 0.24f / ratio;
+            const float cutoff = juce::jlimit(kEnhancedMinimumCutoff, 1.0f, guard / ratio);
+            const float bandPosition = (cutoff - kEnhancedMinimumCutoff)
+                / (1.0f - kEnhancedMinimumCutoff) * (float) (kEnhancedCutoffBands - 1);
+            const int band0 = juce::jlimit(0, kEnhancedCutoffBands - 1,
+                (int) std::floor(bandPosition));
+            const int band1 = juce::jmin(kEnhancedCutoffBands - 1, band0 + 1);
+            configuration.sourceIncrement = sourceIncrement;
+            configuration.bandFraction = bandPosition - (float) band0;
+            configuration.bandOffset0 = enhancedKernelOffsetFor(band0, 0);
+            configuration.bandOffset1 = enhancedKernelOffsetFor(band1, 0);
+            const int taps = juce::jmax(enhancedTapCounts[(size_t) band0],
+                enhancedTapCounts[(size_t) band1]);
+            configuration.firstTap = (kEnhancedMaximumTaps - taps) / 2;
+            configuration.lastTap = configuration.firstTap + taps;
+        }
+
+        const long long i0 = (long long) std::floor(absPos);
+        const float fraction = juce::jlimit(0.0f, 1.0f, (float) (absPos - (double) i0));
+        const float phasePosition = fraction * (float) (kResamplePhases - 1);
+        const int phase0 = juce::jlimit(0, kResamplePhases - 1,
+            (int) std::floor(phasePosition));
+        const int phase1 = juce::jmin(kResamplePhases - 1, phase0 + 1);
+        const float phaseFraction = phasePosition - (float) phase0;
+        const size_t phaseOffset0 = (size_t) phase0 * (size_t) kEnhancedMaximumTaps;
+        const size_t phaseOffset1 = (size_t) phase1 * (size_t) kEnhancedMaximumTaps;
+        const size_t offset00 = configuration.bandOffset0 + phaseOffset0;
+        const size_t offset01 = configuration.bandOffset0 + phaseOffset1;
+        const size_t offset10 = configuration.bandOffset1 + phaseOffset0;
+        const size_t offset11 = configuration.bandOffset1 + phaseOffset1;
+
+        float output = 0.0f;
+        for (int tap = configuration.firstTap; tap < configuration.lastTap; ++tap)
+        {
+            const size_t index = (size_t) tap;
+            const float phase0Coefficient = enhancedResampleKernels[offset00 + index]
+                + phaseFraction * (enhancedResampleKernels[offset01 + index]
+                    - enhancedResampleKernels[offset00 + index]);
+            const float phase1Coefficient = enhancedResampleKernels[offset10 + index]
+                + phaseFraction * (enhancedResampleKernels[offset11 + index]
+                    - enhancedResampleKernels[offset10 + index]);
+            const float coefficient = phase0Coefficient + configuration.bandFraction
+                * (phase1Coefficient - phase0Coefficient);
+            const int sourceOffset = tap - (kEnhancedMaximumTaps / 2 - 1);
+            output += sourceSample(i0 + (long long) sourceOffset) * coefficient;
+        }
+        if (blend < 1.0f)
+        {
+            const float hermite = readInterpolated(absPos);
+            output = hermite + blend * (output - hermite);
+        }
+        return std::isfinite(output) ? output : 0.0f;
+    }
+
     float pitchMarkSample(long long absoluteIndex) const
     {
-        // [1 4 6 4 1] / 16: enough high-frequency rejection to make a robust
-        // marker, but its phase is consistent for all searches and it leaves
-        // every supported vocal fundamental well inside the passband.
+        // [1 4 6 4 1] / 16: a light, symmetric high-frequency smoother. Its
+        // phase is consistent for all searches, with vocal fundamentals well
+        // inside its passband; lower harmonics can still have extra crossings.
         return binomialPitchMark(sourceSample(absoluteIndex - 2),
                                  sourceSample(absoluteIndex - 1),
                                  sourceSample(absoluteIndex),
@@ -351,6 +504,49 @@ private:
         }
     }
 
+    void buildEnhancedResampleKernels()
+    {
+        enhancedResampleKernels.assign((size_t) kEnhancedCutoffBands
+            * (size_t) kResamplePhases * (size_t) kEnhancedMaximumTaps, 0.0f);
+        for (int band = 0; band < kEnhancedCutoffBands; ++band)
+        {
+            const float cutoff = kEnhancedMinimumCutoff
+                + (1.0f - kEnhancedMinimumCutoff) * (float) band
+                    / (float) (kEnhancedCutoffBands - 1);
+            // Work increases only for larger shifts: approximately 24 taps at
+            // a fifth, 32 at an octave, and at most 64 at two octaves. Adjacent
+            // cutoff banks share the same centre and include zero padding, so
+            // bilinear interpolation also crossfades differing support sizes.
+            const int requestedTaps = 2 * (int) std::ceil(7.0f / cutoff);
+            const int taps = juce::jlimit(24, kEnhancedMaximumTaps, requestedTaps);
+            enhancedTapCounts[(size_t) band] = taps;
+            const int firstTap = (kEnhancedMaximumTaps - taps) / 2;
+            for (int phase = 0; phase < kResamplePhases; ++phase)
+            {
+                const float fractional = (float) phase / (float) (kResamplePhases - 1);
+                const size_t offset = enhancedKernelOffsetFor(band, phase);
+                float normaliser = 0.0f;
+                for (int localTap = 0; localTap < taps; ++localTap)
+                {
+                    const int tap = firstTap + localTap;
+                    const float x = (float) (tap - (kEnhancedMaximumTaps / 2 - 1)) - fractional;
+                    const float windowPhase = (float) localTap / (float) (taps - 1);
+                    const float blackman = 0.42f
+                        - 0.5f * std::cos(juce::MathConstants<float>::twoPi * windowPhase)
+                        + 0.08f * std::cos(2.0f * juce::MathConstants<float>::twoPi * windowPhase);
+                    const float coefficient = cutoff * sinc(cutoff * x) * blackman;
+                    enhancedResampleKernels[offset + (size_t) tap] = coefficient;
+                    normaliser += coefficient;
+                }
+                if (std::abs(normaliser) > 1.0e-8f)
+                    for (int tap = firstTap; tap < firstTap + taps; ++tap)
+                        enhancedResampleKernels[offset + (size_t) tap] /= normaliser;
+                else
+                    enhancedResampleKernels[offset + (size_t) (kEnhancedMaximumTaps / 2 - 1)] = 1.0f;
+            }
+        }
+    }
+
     int wrapIndex(long long i) const
     {
         const long long m = i % (long long) size;
@@ -359,6 +555,12 @@ private:
 
     std::vector<float> buf;
     std::vector<float> resampleKernels;
+    std::vector<float> enhancedResampleKernels;
+    std::array<int, kEnhancedCutoffBands> enhancedTapCounts {};
+    mutable EnhancedKernelConfiguration enhancedKernelConfiguration;
+    bool enhancedResamplingTarget = false;
+    float enhancedResamplingBlend = 0.0f;
+    float qualityTransitionStep = 1.0f / 960.0f;
     long long writeHead = 0;
     int validSamples = 0;
     int size = 0;

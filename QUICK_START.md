@@ -39,9 +39,20 @@ Note On on the same channel/note retriggers; it is not an overlapping-note count
 - **Harmony → Advanced:** per-voice Fine, Tone, Sat, Delay, Vibrato and Rate.
 - **Original / Refined:** Original preserves v1.5's interpolation behavior.
   Refined smooths the interpolation-method transition near small upward shifts.
+  Enhanced + Refined also uses stronger filtering for large upward shifts;
+  this costs more CPU, especially with several voices two octaves up.
   It is not a new formant-preserving resynthesis engine.
+- **Sound Version → Classic / Enhanced:** Classic retains the previous MIDI
+  glide and ensemble behavior for an existing song. Enhanced enables the latest quality
+  updates. This is separate from the Original / Refined interpolation choice.
+  New instances use Enhanced; states saved before this control existed load
+  Classic. Choose Enhanced explicitly to evaluate the new sound in an old song.
+  Both versions receive the shared pitch-mark and alignment corrections.
+  The longer filter support adds 20 samples of fixed alignment (about 0.42 ms
+  at 48 kHz); selecting a sound version does not change the reported latency.
 
-Presets preserve Key, Scale, Mode, master Harmony Mix and Output. They do change
+Presets preserve Key, Scale, Mode, Tracking Range, MIDI Velocity, Sound Version,
+master Harmony Mix and Output. They do change
 voice levels, Lead Level and texture settings. Old sessions load Original and
 Harmony Mix 100% automatically. Tracking / Transition stay internally at their
 existing fixed settings; nonfunctional knobs are no longer displayed.
@@ -53,9 +64,8 @@ the left. Tab and arrow keys support keyboard adjustment. Hover for help.
 
 ## What the controls mean
 
-The names below are editor wording only. The audio processing, parameter IDs,
-defaults, preset values and saved automation mappings have not changed. Existing
-DAW automation may still show the original names in parentheses.
+The friendlier names below keep the established parameter IDs and automation
+meaning. Existing DAW automation may still show the original names in parentheses.
 
 | Control | What you hear / what it changes |
 |---|---|
@@ -74,6 +84,12 @@ at pitch-detector updates; these are not total audible latency measurements.
 The first reliable note and user context changes do not wait for this settling
 time. A new melody note can still retain the same chord when that chord fits.
 
+In Enhanced, Style changes the curve of Width and Space while keeping their
+whole range useful: the top part of either knob continues to make a difference.
+Width zero centres the harmony voices, including when Voice Colour is raised.
+Classic retains the old macro mappings to protect saved mixes. Choir in this
+menu remains an ensemble style; a separate full-choir generator is not included.
+
 **Auto Harmony** is the simpler name on the live display that previously said
 "Listening for a melody". Sing or play one melodic line, with Key and Scale set.
 The display shows the selected chord once Auto has a reliable note. This is the
@@ -84,6 +100,11 @@ Hover a control **or its label** for a plain-English explanation. The footer
 shows a short summary immediately while the full tooltip explains the details.
 Keyboard-focused controls also provide a footer summary when no hovered control
 has an explanation. Press **?** for the built-in quick guide.
+
+**Copy Info** copies a plain-text summary to your clipboard: version/build,
+source revision, Sound Version, sample rate, latency and current controls.
+Paste it with a test report so the exact setup can be identified. Nothing is
+uploaded or written to a file by the plugin.
 
 ## Installation and removal
 

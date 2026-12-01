@@ -21,28 +21,84 @@
 
 ## Verification status
 
-GitHub Actions run 37 (2026-09-29) completed successfully on the release
-candidate: universal arm64/x86_64 AU, VST3 and Standalone Release build; DSP and
-full-processor regression suites; ad-hoc bundle-signature verification; AU
-validation; packaged AU/VST3 artifact and SHA-256 manifest. The tested
-macOS ZIP is available as workflow artifact 11017008790 (30-day retention at
-the time of this run). The host used for this review still has no active Xcode
-toolchain, so local build/install was not available.
+The previous **Build 43**, source commit
+`dffe9c27210cb0675c678dab43d6428cf547dcc2`, passed a universal arm64/x86_64
+Release build, its four CTest suites, AU validation and ad-hoc bundle signature
+checks. Six actual editor screenshots were captured and reviewed. That build
+did not include an independent VST3 host test or native execution on both
+architectures. See [the recorded workflow run](https://github.com/louisglr/Mirror-GPT-Intergreated/actions/runs/43262110528).
 
-The automated UI functional tests passed. The hosted off-screen screenshot
-capture step is best-effort because this runner previously exited without
-diagnostics; visual screenshots were not included in the uploaded QA artifact,
-so manually inspect the editor in a DAW. An independent third-party VST3 host
-scan, manual Logic installation, audio listening against the previous build,
-and long-duration / low-buffer stress testing remain outstanding. The test
-artifact is not signed with a Developer ID, notarised, or suitable as a
-commercial installer.
+**The newer local quality work is a separate, unshipped change set.** It adds
+Sound Version (Classic / Enhanced), revised MIDI transitions, corrected ensemble
+effects, smoother style mappings, persistent performance settings and build
+diagnostics. Native compilation, the enlarged CTest suite, the new VST3 host
+smoke executable and actual editor screenshots remain required for this source.
+Portable core tests are useful evidence for their tested algorithms; they do not
+validate the JUCE wrappers, target DAWs or the new UI layout.
 
-No installed plugin was replaced and the v1.5.0 source/reference artifact was
-left unchanged.
+### Local verification — 2026-12-01
+
+Ten actual C++ component suites pass using SHA-verified Zig 0.14.1 targeting
+WASI, executed by Node: AutoHarmony, DspSmoke, AutoTransition, ProductQuality,
+EnsembleEffects, PitchQuality, MidiTransition, Humanize, PitchTiming and
+RealtimeSafety. The adapter supplies only JUCE math and, for the two relevant
+tests, a deterministic Random implementation; the native targets link JUCE.
+It supplies no fake processor, APVTS, host or UI. Selected changed DSP suites
+also pass unoptimised builds with undefined-behaviour traps.
+
+- Corrected Space wet-path allpass magnitude/energy, fixed-tap delay changes,
+  exact-zero pitch markers, shared-epoch priming and original interpolation
+  compatibility are covered by signal regressions.
+- Enhanced tracking uses newer YIN source pairs without increasing the pair
+  count or work budget. In the held-440-Hz rapid-source fixture, mean transient
+  error changes from 154.9/147.3/230.7 cents to 43.4/9.1/17.1 cents at
+  44.1/48/96 kHz. These are fixture measurements, not listening scores.
+- Enhanced resampling improves the tested upward-shift alias components, but
+  is more expensive: the WASI four-reader microbenchmark is about 1.5x for
+  representative ratios and 3.3x for four simultaneous +24-semitone readers.
+  This is not a native callback-deadline measurement. Tables add about 1.57 MB
+  per processor, allocated in prepare; the longest kernel has 64 taps.
+- The composite four-voice test processes 120 synthetic seconds, 17 resets,
+  automation, quality switches and NaN input with zero tracked heap calls,
+  finite bounded output and a silent final tail. It does not execute the full
+  AudioProcessor or establish a 30–60 minute Logic-session result.
+- The larger interpolation support increases fixed reported alignment by
+  20 samples (about 0.42 ms at 48 kHz), in both versions. Quality switches do
+  not change reported latency. Classic also receives shared priming/marker
+  correctness fixes and the negligible Humanize lookup approximation.
+
+Full-processor MIDI pitch/buffer-size, muted-voice isolation, silence wake-up,
+state migration, diagnostic and UI regressions are added but still need their
+native run. The same applies to the actual-bundle VST3 host smoke and AU scan.
+
+The local machine has no working Xcode SDK. Editing the workflow does not mean
+that it has run. GitHub upload/build requires the owner's approval; none is
+triggered automatically by this local quality pass. No installed plugin is
+replaced and no release version number has been incremented.
+
+### Compatibility and identification
+
+- Old states missing `qualityRevision` restore **Classic**, which keeps the
+  previous MIDI glide, ensemble effects and style mappings. New instances use
+  **Enhanced**. Presets preserve that choice. Shared pitch-mark and alignment
+  corrections apply to both; Classic is not promised to be bit-identical to
+  Build 43.
+- Original / Refined remains the separate interpolation control. Do not equate
+  Original with Classic or Refined with Enhanced; these are independent choices.
+- Presets now preserve Tracking Range and MIDI Velocity as well as Key, Scale,
+  Mode, Harmony Mix and Output.
+- CI supplies a build number and exact source revision. Copy Info exposes those
+  strings plus current audio/control settings without sending data anywhere.
+- CI records the architecture that actually ran the tests. Universal compilation
+  does not establish that both slices were executed.
+- The new JUCE VST3 host executable scans and loads the built bundle, processes
+  audio/MIDI, checks state and creates an editor. It is a smoke test, not a full
+  third-party validator or evidence of every DAW's compatibility.
+
 ## Hard release gates
 
-1. Build both architectures; CTest + AU validation + independent VST3 host scan.
+1. Build both architectures; run CTest and the new VST3 host smoke, validate AU,
+   and perform independent target-host scans. Execute tests on both architectures.
 2. Inspect real captured Main/MIDI/Harmony/Advanced pages, text entry, keyboard
    focus, tooltips and DAW display scaling. Test minimum supported macOS.
 3. Level-matched vocal listening on at least three singers, including the two
@@ -64,14 +120,20 @@ left unchanged.
 
 - Full formant-preserving resynthesis: the existing Formant control remains a
   four-band tonal shaper. A replacement needs its own vocal A/B qualification.
-- Changing MIDI glide/fade behavior: retain current sound until audio regression
-  references exist; the existing 26 ms glide can still be audible on wide jumps.
-- Auto harmony composition, new preset library and additional effects.
+- Exact per-grain timestamp alignment is not claimed. Source-pair timestamps
+  are diagnostic; a tested history lookup performed worse than recent pairs
+  alone and was not integrated. Octave guards still deliberately require
+  evidence before accepting a large jump.
+- Classic intentionally retains the previous MIDI glide/fade behavior. Evaluate
+  Enhanced against real song references before making it the choice in an old mix.
+- Auto now exists as a key-aware melody arranger. Backing-track chord recognition,
+  adaptive singer learning and a separate full-choir generator remain outside
+  this change set.
 - Windows/AAX support. Current distribution target remains macOS AU + VST3.
 
 ## Owner decisions needed
 
-- Test-branch upload/build has been authorised and completed. Do not merge or publish a public release without separate explicit approval.
+- Approve an isolated GitHub test branch/build (not a public release).
 - Confirm availability of Apple Developer credentials and JUCE licensing.
 - Provide a support address / seller identity, and choose the sales-delivery
   route and licence policy before legal copy and an installer can be finalized.

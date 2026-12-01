@@ -15,6 +15,10 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
+    // Read-only, user-invoked support summary. It never writes a file or sends
+    // data; the Copy Info button places this text on the local clipboard.
+    juce::String getDiagnosticSummary() const;
+
 private:
     void timerCallback() override;
     void configureValueDisplay(juce::Slider&, const juce::String& parameterId);
@@ -24,9 +28,14 @@ private:
     juce::TooltipWindow tooltips { this, 650 };
     juce::Label statusLabel, pageHintLabel, mixHintLabel, controlHelpLabel;
     juce::TextButton helpButton { "?" };
+    juce::TextButton diagnosticsButton { "COPY INFO" };
+    double diagnosticsCopiedUntilMs = 0;
     juce::ComboBox engineQualityBox;
     juce::Label engineQualityLabel;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> engineQualityAttachment;
+    juce::ComboBox qualityRevisionBox;
+    juce::Label qualityRevisionLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> qualityRevisionAttachment;
     std::array<float, kNumHarmonyVoices> displayLevels {};
     struct KnobWithLabel
     {

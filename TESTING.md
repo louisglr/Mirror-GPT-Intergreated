@@ -8,13 +8,25 @@ at 44.1 and 96 kHz.
 
 - Configure and build Release for arm64 and x86_64.
 - Run `ctest --test-dir build -C Release --output-on-failure`.
+- Confirm `MirrorProductQuality`, `MirrorEnsembleEffects`, `MirrorPitchQuality`
+  `MirrorMidiTransition`, `MirrorHumanize`, `MirrorPitchTiming` and
+  `MirrorRealtimeSafety` pass alongside the established suites. Keep their
+  measurement logs; a passing finite-signal check is not a listening score.
+- Record the architecture used for execution. A universal binary must be tested
+  on arm64 and x86_64 separately before claiming coverage of both.
 - Confirm the `MirrorDspSmoke` test passes across 22.05, 24, 29.4, 44.1, 48,
   96 and 192 kHz, including the saturation reference and invalid-state tests.
 - Confirm `MirrorAutoTransitions` passes the bounded source compensation,
   note-crossfade, marker-coordinate, unity/reset and pitch-trajectory tests.
 - Validate the MIDI-controlled Audio Unit with `auval -v aumf MIRR LGRL`.
+- After building the VST3 bundle, run the separate host smoke executable:
+  `"build/MirrorVst3HostTests_artefacts/Release/MirrorVst3HostTests" "$PWD/build/Mirror_artefacts/Release/VST3/MIRROR.vst3"`.
+  It must scan, instantiate, process MIDI/audio, restore state and create an
+  editor. Also scan/open the VST3 in the actual target DAW; the smoke executable
+  is not a full third-party validation suite.
 - Confirm `MirrorIntegration` passes state migration, master-mix isolation,
-  Live/Aligned channel ownership, bypass PDC, automation and UI checks.
+  Live/Aligned channel ownership and rendered pitch, buffer-size consistency,
+  muted-voice isolation, silence wake-up, bypass PDC, automation and UI checks.
 - Open AU and VST3 once and confirm the 840 × 640 editor renders.
 - Inspect actual `ui-snapshots/` from the integration executable, not a mockup.
 - Test at both normal and Retina/DAW-scaled display sizes.
@@ -25,7 +37,26 @@ at 44.1 and 96 kHz.
   the original balance. Output and Mix remain accessible on both pages.
 - Save with Mix=42%, close/reopen: 42% must return. Load a v1.5 state into that
   same instance: Mix=100 and Pitch Engine=Original must return.
-- Preset selection must preserve Key, Scale, Mode, Mix and master Output.
+- Preset selection must preserve Key, Scale, Mode, Mix, master Output, Tracking
+  Range, MIDI Velocity and Sound Version.
+- New instances must select Enhanced. Load a Build 43 state into a previously
+  Enhanced instance: Sound Version must return to Classic. Save/reload an
+  explicitly Enhanced state and confirm Enhanced returns.
+- Compare Classic and Enhanced on the same recorded phrase at matched loudness.
+  Include MIDI note changes, Space, Micro Delay automation and maximum Width.
+  Existing songs must remain on Classic until their new sound is accepted.
+- At 48 kHz the longer interpolation support adds 20 samples (about 0.42 ms)
+  of fixed alignment. Compare with host PDC enabled; Sound Version switching
+  must not change reported latency. Classic retains previous effect behavior,
+  but shared marker/priming fixes mean it is not a bit-identical old binary.
+- Stress four simultaneous +24-semitone voices at 32/64 samples. Enhanced
+  Refined filtering costs more CPU; record callback peaks and compare Original
+  interpolation without confusing that control with Classic Sound Version.
+- In every Ensemble Style, sweep Width and Space across their whole Enhanced
+  range. The final 10% must remain responsive; Width zero must centre voices
+  even with Voice Colour raised. Classic deliberately keeps the old mapping.
+- Copy Info must identify build/source, Sound Version, sample rate, latency and
+  settings. Merely opening or reading the summary must not change any parameter.
 - On two MIDI channels, hold the same note and release just one. The other
   must remain. Repeat with separate sustain pedals and channel-specific panic.
 - Refined: sweep through the 1.075 pitch ratio with bright input. Compare to
@@ -81,6 +112,9 @@ at 44.1 and 96 kHz.
   fixed inversions should be deterministic.
 - Change one note in a held four-note chord. Unchanged tones should remain
   stable while only reassigned voices fade/retarget. Repeat with sustain pedal.
+- In Enhanced, hold a MIDI chord while the source sings rapid leaps. Listen
+  for bent held harmonies and scratching. Retarget by a fifth/octave and compare
+  against Classic's known 26 ms ratio glide at matched loudness.
 - Send repeated note-on, note-off, CC64, All Notes Off and All Sound Off. There
   must be no stuck tone, hard click or allocation-like overload.
 - Compare **MIDI Timing: Live** while playing to **Aligned** on a recorded vocal.

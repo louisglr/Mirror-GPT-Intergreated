@@ -49,6 +49,7 @@ void MirrorAudioProcessor::cacheParameterPointers()
     parameterValues.harmony = get("harmony");
     parameterValues.harmonyMix = get("harmonyMix");
     parameterValues.engineQuality = get("engineQuality");
+    parameterValues.qualityRevision = get("qualityRevision");
     parameterValues.inputProfile = get("inputProfile");
     parameterValues.autoHarmony = get("autoHarmony");
     parameterValues.autoVoicing = get("autoVoicing");
@@ -248,6 +249,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout MirrorAudioProcessor::create
         juce::ParameterID{ "autoMotion", 3 }, "Auto Movement",
         juce::StringArray{ "Calm", "Flow", "Responsive" }, 1));
 
+    // Appended sound revision: old sessions migrate to Classic explicitly.
+    params.push_back(std::make_unique<juce::AudioParameterChoice>(
+        juce::ParameterID{ "qualityRevision", 4 }, "Sound Version",
+        juce::StringArray{ "Classic", "Enhanced" }, 1));
+
     return { params.begin(), params.end() };
 }
 
@@ -256,9 +262,12 @@ void MirrorAudioProcessor::prepareToPlay(double sampleRate, int)
     if (!std::isfinite(sampleRate) || sampleRate <= 1.0)
         sampleRate = 44100.0;
     currentSampleRate = sampleRate;
+    enhancedQuality = parameterValues.qualityRevision->load(std::memory_order_relaxed) > 0.5f;
 
     voiceBuffer.prepare(sampleRate, 1.0f);
+    voiceBuffer.setEnhancedResampling(enhancedQuality);
     pitchDetector.prepare(sampleRate);
+    pitchDetector.setEnhancedTracking(enhancedQuality);
     pitchCorrector.prepare(sampleRate);
     autoPitchCorrector.prepare(sampleRate);
     autoSourcePitch.prepare(sampleRate);
@@ -298,6 +307,7 @@ void MirrorAudioProcessor::prepareToPlay(double sampleRate, int)
         harmonySaturators[(size_t) i].prepare(sampleRate);
         harmonyHumanize[(size_t) i].prepare(sampleRate, 1000 + i * 137);
         harmonyMicroDelay[(size_t) i].prepare(sampleRate);
+        enhancedMicroDelay[(size_t) i].prepare(sampleRate);
         voiceRatioSmoothed[(size_t) i] = 1.0f;
         voiceVibratoPhase[(size_t) i] = (float) i * 0.91f;
         voiceLastMidi[(size_t) i] = 69.0f + (float) i * 3.0f;
@@ -313,6 +323,10 @@ void MirrorAudioProcessor::prepareToPlay(double sampleRate, int)
     ambienceApL2.prepare((int) (sampleRate * 0.015), 0.45f);
     ambienceApR1.prepare((int) (sampleRate * 0.011), 0.55f);
     ambienceApR2.prepare((int) (sampleRate * 0.017), 0.45f);
+    enhancedApL1.prepare((int) (sampleRate * 0.009), 0.55f);
+    enhancedApL2.prepare((int) (sampleRate * 0.015), 0.45f);
+    enhancedApR1.prepare((int) (sampleRate * 0.011), 0.55f);
+    enhancedApR2.prepare((int) (sampleRate * 0.017), 0.45f);
 
     numHeldNotes = 0;
     midiNoteState.reset();
@@ -359,13 +373,21 @@ void MirrorAudioProcessor::prepareToPlay(double sampleRate, int)
     // hidden 40+ ms MIDI delay.
     midiRetargetFadeOutStep = 1.0f / (float) juce::jmax(1.0, sampleRate * 0.006);
     midiRetargetFadeInStep = 1.0f / (float) juce::jmax(1.0, sampleRate * 0.012);
+    velocitySmoothingCoeff = 1.0f - std::exp(-1.0f / (float) (sampleRate * 0.008));
+    velocityGains.fill(1.0f);
     voiceRenderGains.fill(0.0f);
     voiceDspWasRunning.fill(false);
+    voiceFilterNotes.fill(std::numeric_limits<int>::min());
+    silentInputSamples = 0;
+    silenceSleepSamples = juce::jmax(1, (int) std::lround(sampleRate * 0.250));
+    formantControlPhase = 0;
 
     dryLevelSmoothed.reset(sampleRate, 0.03);
     harmonyLevelSmoothed.reset(sampleRate, 0.03);
     engineRefinementSmoothed.reset(sampleRate, 0.02);
     engineRefinementSmoothed.setCurrentAndTargetValue(parameterValues.engineQuality->load(std::memory_order_relaxed));
+    qualityBlendSmoothed.reset(sampleRate, 0.025);
+    qualityBlendSmoothed.setCurrentAndTargetValue(enhancedQuality ? 1.0f : 0.0f);
     inputProfileSmoothed.reset(sampleRate, 0.04);
     inputProfileSmoothed.setCurrentAndTargetValue(parameterValues.inputProfile->load(std::memory_order_relaxed));
     dryWidthSmoothed.reset(sampleRate, 0.05);
@@ -680,6 +702,19 @@ void MirrorAudioProcessor::requestMidiAssignment(int voice, int note, float velo
     note = juce::jlimit(0, 127, note);
     velocity = juce::jlimit(0.0f, 1.0f, velocity);
 
+    if (enhancedQuality)
+    {
+        // The dual reader owns the audible transition, rather than fading
+        // back in underneath a still-travelling whole-ratio glide.
+        midiAssignedNotes[index] = note;
+        midiAssignedVelocities[index] = velocity;
+        midiAssignedFrequencies[index] = PitchCorrector::midiToFreq(note);
+        voiceLastMidi[index] = (float) note;
+        midiVoiceHasTargets[index] = true;
+        midiPendingTargets[index] = false;
+        return;
+    }
+
     if (!midiVoiceHasTargets[index])
     {
         midiAssignedNotes[index] = note;
@@ -965,6 +1000,7 @@ void MirrorAudioProcessor::resetProcessingState(bool clearMidiState)
         harmonySaturators[voice].reset();
         harmonyHumanize[voice].reset();
         harmonyMicroDelay[voice].reset();
+        enhancedMicroDelay[voice].reset();
         voiceRatioSmoothed[voice] = 1.0f;
         voiceVibratoPhase[voice] = (float) i * 0.91f;
         voiceRenderGains[voice] = 0.0f;
@@ -981,12 +1017,22 @@ void MirrorAudioProcessor::resetProcessingState(bool clearMidiState)
     ambienceApL2.reset();
     ambienceApR1.reset();
     ambienceApR2.reset();
+    enhancedApL1.reset();
+    enhancedApL2.reset();
+    enhancedApR1.reset();
+    enhancedApR2.reset();
+    velocityGains.fill(1.0f);
     outputLimiter.reset();
 
     frozenLeadRatio = 1.0f;
     harmonyVoicing = 0.0f;
     inputEnvelope = 0.0f;
     lastStableBaseMidi = 69;
+    silentInputSamples = 0;
+    voiceFilterNotes.fill(std::numeric_limits<int>::min());
+    formantControlPhase = 0;
+    currentSleepingVoiceCount.store(0, std::memory_order_relaxed);
+    currentLimiterReductionDb.store(0.0f, std::memory_order_relaxed);
     lastHandledPitchRevision = pitchDetector.getRevision();
     queuedMidiEventCount = 0;
     currentDetectedFreq.store(0.0f, std::memory_order_relaxed);
@@ -1040,7 +1086,17 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
         resetProcessingState(true);
 
     const int rootNote = (int) parameterValues.rootNote->load(std::memory_order_relaxed);
+    const bool nextQuality = parameterValues.qualityRevision->load(std::memory_order_relaxed) > 0.5f;
+    if (enhancedQuality != nextQuality)
+    {
+        enhancedQuality = nextQuality;
+        midiAssignmentsDirty = true;
+        if (enhancedQuality) midiPendingTargets.fill(false);
+    }
+    qualityBlendSmoothed.setTargetValue(enhancedQuality ? 1.0f : 0.0f);
+    voiceBuffer.setEnhancedResampling(enhancedQuality);
     const int scaleType = (int) parameterValues.scaleType->load(std::memory_order_relaxed);
+    pitchDetector.setEnhancedTracking(enhancedQuality);
     const int vocalRange = (int) parameterValues.vocalRange->load(std::memory_order_relaxed);
     const int harmonyStyle = (int) parameterValues.harmonyStyle->load(std::memory_order_relaxed);
     const bool instruments = parameterValues.inputProfile->load(std::memory_order_relaxed) > 0.5f;
@@ -1056,6 +1112,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
     const bool freeze = parameterValues.freeze->load(std::memory_order_relaxed) > 0.5f;
     const int mode = (int) parameterValues.mode->load(std::memory_order_relaxed);
     const bool autoEnabled = mode == 0 && parameterValues.autoHarmony->load(std::memory_order_relaxed) > 0.5f;
+    const bool boundedPitch = autoEnabled || (enhancedQuality && mode == 1);
     const int autoVoicing = (int) parameterValues.autoVoicing->load(std::memory_order_relaxed);
     const int autoMotion = (int) parameterValues.autoMotion->load(std::memory_order_relaxed);
     if (autoEnabled != lastAutoEnabled)
@@ -1105,15 +1162,12 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
 
     // One musical macro controls the amount of separation while retaining
     // direct access to individual voices in Advanced.
-    static constexpr float styleHumanize[] = { 0.35f, 1.0f, 1.15f, 0.85f };
-    static constexpr float styleSpread[] = { 0.55f, 1.0f, 1.25f, 1.45f };
-    static constexpr float styleAmbience[] = { 0.35f, 1.0f, 1.15f, 1.55f };
     const int styleIndex = juce::jlimit(0, 3, harmonyStyle);
     // Keep voice-local drift musical without allowing four independent
     // walkers to pull the stack apart.
-    humanizeAmt = juce::jlimit(0.0f, 1.0f, humanizeAmt * styleHumanize[styleIndex] * 0.70f);
-    spread *= styleSpread[styleIndex];
-    ambienceAmt = juce::jlimit(0.0f, 1.0f, ambienceAmt * styleAmbience[styleIndex]);
+    humanizeAmt = EnsembleStyle::humanize(humanizeAmt, styleIndex);
+    spread = EnsembleStyle::width(spread * 0.5f, styleIndex, character, enhancedQuality);
+    ambienceAmt = EnsembleStyle::space(ambienceAmt, styleIndex, enhancedQuality);
 
     const float dryPanP = parameterValues.dryPan->load(std::memory_order_relaxed);
     const float dryFormantP = parameterValues.dryFormant->load(std::memory_order_relaxed);
@@ -1167,7 +1221,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
         voiceMicroDelaySmoothed[voice].setTargetValue(vp[voice].microDelayMs);
         voiceVibratoSmoothed[voice].setTargetValue(vp[voice].vibrato);
         voiceVibratoRateSmoothed[voice].setTargetValue(vp[voice].vibratoRate);
-        float panSpreadAmt = juce::jlimit(0.0f, 2.0f, spread + character * 0.1f);
+        const float panSpreadAmt = spread;
         voicePanSmoothed[voice].setTargetValue(
             parameterValues.voicePan[voice]->load(std::memory_order_relaxed) * panSpreadAmt);
         if (vp[voice].enable && vp[voice].solo) anySolo = true;
@@ -1215,9 +1269,8 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
     // merely its UI slot.  That keeps an octave-down voice from losing its
     // fundamental through an overly high high-pass, while high MIDI notes get
     // a little more filtering and de-essing before they turn brittle.
-    for (int i = 0; i < kNumHarmonyVoices; ++i)
+    const auto voiceTargetMidi = [&](size_t voice)
     {
-        const size_t voice = (size_t) i;
         const auto& interval = kMusicalIntervals[(size_t) vp[voice].intervalIdx];
         int targetMidi = lastStableBaseMidi + interval.semitones;
         if (scaleType != PitchCorrector::Chromatic && mode == 0)
@@ -1227,7 +1280,12 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             targetMidi = midiAssignedNotes[voice];
         if (autoEnabled && autoPlanner.getNotes()[voice] >= 0)
             targetMidi = autoPlanner.getNotes()[voice];
-
+        return targetMidi;
+    };
+    const auto updateVoiceCutoffs = [&](size_t voice)
+    {
+        const int i = (int) voice;
+        const int targetMidi = voiceTargetMidi(voice);
         const float lowRegister = juce::jlimit(0.0f, 1.0f,
             (60.0f - (float) targetMidi) / 24.0f);
         const float highRegister = juce::jlimit(0.0f, 1.0f,
@@ -1250,7 +1308,10 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
                 * (1.0f - vp[voice].tone * 0.32f);
         }
         harmonyFilters[voice].setCutoffs(highPassHz, lowPassHz);
-    }
+        voiceFilterNotes[voice] = targetMidi;
+    };
+    for (size_t voice = 0; voice < kNumHarmonyVoices; ++voice)
+        updateVoiceCutoffs(voice);
 
     if (mode == 1 && (midiAssignmentsDirty || midiVoicing != lastMidiVoicing
                       || midiInversion != lastMidiInversion))
@@ -1288,6 +1349,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
 
     // UI telemetry is accumulated for the full block and published once.
     std::array<float, kNumHarmonyVoices> visualVoicePeaks {};
+    float blockMinimumLimiterGain = 1.0f;
 
     for (int n = 0; n < numSamples; ++n)
     {
@@ -1313,6 +1375,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
         if (!std::isfinite(dryR))
             dryR = 0.0f;
         const float refinement = engineRefinementSmoothed.getNextValue();
+        const float qualityBlend = qualityBlendSmoothed.getNextValue();
         const float instrumentBlend = inputProfileSmoothed.getNextValue();
         float monoIn = 0.5f * (dryL + dryR);
         if (!std::isfinite(monoIn))
@@ -1326,6 +1389,15 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
 
         if (!std::isfinite(inputEnvelope) || inputEnvelope < 0.0f)
             inputEnvelope = 0.0f;
+
+        // Sleep only after genuine input silence and the complete voicing
+        // release. Keep capture/tracking running; a new consonant wakes the
+        // readers before the fixed source look-back reaches that consonant.
+        const bool quietInput = inputEnvelope < 1.0e-6f && harmonyVoicing < 1.0e-5f
+            && std::abs(monoIn) < 1.0e-6f;
+        silentInputSamples = quietInput
+            ? juce::jmin(silenceSleepSamples, silentInputSamples + 1) : 0;
+        const bool silentHarmony = enhancedQuality && silentInputSamples >= silenceSleepSamples;
         const float inputMagnitude = std::abs(monoIn);
         const float inputEnvelopeCoeff = inputMagnitude > inputEnvelope
             ? inputEnvelopeAttackCoeff : inputEnvelopeReleaseCoeff;
@@ -1448,7 +1520,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
                 // chromatic anchor rather than flattening it to a vocal f0.
                 if (confidence > 0.58f)
                 {
-                    const float sourceHz = autoEnabled ? pitchDetector.getTrackedFrequency() : detectedFreq;
+                    const float sourceHz = boundedPitch ? pitchDetector.getTrackedFrequency() : detectedFreq;
                     const float midi = sourceHz > 20.0f
                         ? 69.0f + 12.0f * std::log2(sourceHz / 440.0f)
                         : (float) instrumentBaseMidi;
@@ -1459,11 +1531,13 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
                     }
                 }
             }
+            // Keep the new source controller warm even in Manual/Classic,
+            // so changing mode cannot revive a previous phrase's old f0.
+            if (confidence > 0.45f)
+                autoSourcePitch.setTarget(pitchDetector.getTrackedFrequency());
             if (autoEnabled)
             {
                 const float sourceHz = pitchDetector.getTrackedFrequency();
-                if (confidence > 0.45f)
-                    autoSourcePitch.setTarget(sourceHz);
                 // The legacy detector EMA can traverse intermediate notes
                 // during a leap. Auto gets a separate hysteretic decision
                 // from the guarded pre-EMA estimate; Manual/MIDI are unchanged.
@@ -1496,6 +1570,8 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
         float stackGainSquares = 0.0f;
         float stackVoiceWeight = 0.0f;
         const float midiVelocitySensitivityNow = midiVelocitySmoothed.getNextValue();
+        const bool updateFormants = enhancedQuality ? formantControlPhase == 0 : (n & 7) == 0;
+        formantControlPhase = (formantControlPhase + 1) & 7;
 
         for (int i = 0; i < kNumHarmonyVoices; ++i)
         {
@@ -1505,6 +1581,9 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             const bool controlsActive = vp[voice].enable && (!anySolo || vp[voice].solo);
             const bool autoHasTarget = autoEnabled && autoPlanner.isReady()
                 && autoPlanner.getNotes()[voice] >= 0;
+            const bool boundedHasTarget = autoHasTarget
+                || (enhancedQuality && mode == 1 && midiVoiceHasTargets[voice]);
+            const float boundedFrequency = autoEnabled ? autoFrequencies[voice] : midiAssignedFrequencies[voice];
             const bool requestedActive = controlsActive && (mode != 1 || numHeldNotes > 0)
                 && (!autoEnabled || autoHasTarget);
 
@@ -1520,7 +1599,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             float retargetGain = midiRetargetGains[voice];
             if (!std::isfinite(retargetGain))
                 retargetGain = 1.0f;
-            if (mode == 1 && midiPendingTargets[voice])
+            if (mode == 1 && !enhancedQuality && midiPendingTargets[voice])
             {
                 retargetGain = juce::jmax(0.0f, retargetGain - midiRetargetFadeOutStep);
                 if (retargetGain <= 0.0f)
@@ -1545,7 +1624,11 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             // sleep. This removes the most expensive sustained CPU work while
             // preserving every audible sample; reactivation is safely primed
             // below and remains allocation-free.
-            const bool renderVoice = requestedActive || gate > 1.0e-4f;
+            const bool levelAudible = voiceLevelSmoothed[voice].getCurrentValue() > 1.0e-5f
+                || voiceLevelSmoothed[voice].getTargetValue() > 1.0e-5f;
+            const bool renderVoice = (requestedActive || gate > 1.0e-4f)
+                && (!enhancedQuality || qualityBlend < 0.99999f
+                    || (levelAudible && !silentHarmony));
             if (!renderVoice)
             {
                 voiceRatioSmoothed[voice] += (1.0f - voiceRatioSmoothed[voice]) * glideCoeff;
@@ -1556,8 +1639,11 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
                 (void) voiceMicroDelaySmoothed[voice].getNextValue();
                 (void) voiceLevelSmoothed[voice].getNextValue();
                 (void) voicePanSmoothed[voice].getNextValue();
-                voiceDspWasRunning[voice] = false;
-                autoVoiceTransitions[voice].reset();
+                if (voiceDspWasRunning[voice])
+                {
+                    autoVoiceTransitions[voice].reset();
+                    voiceDspWasRunning[voice] = false;
+                }
                 continue;
             }
 
@@ -1573,6 +1659,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
                 harmonySaturators[voice].reset();
                 harmonyFilters[voice].reset();
                 harmonyMicroDelay[voice].reset();
+                enhancedMicroDelay[voice].reset();
                 voiceDspWasRunning[voice] = true;
             }
 
@@ -1584,15 +1671,16 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             const float driftRatio = juce::jmax(0.5f, 1.0f + hz.pitchCents * centsToRatio);
 
             float targetRatio = 1.0f;
-            if (autoEnabled)
+            if (boundedPitch)
             {
                 // Hold the last Auto ratio while confidence releases; do not
                 // manufacture a falling-to-unison tail when f0 disappears.
                 // Colour compensation follows the branch actually fading in,
                 // not a third target queued behind that unfinished blend.
-                const float renderedTarget = autoVoiceTransitions[voice].isTransitioning()
-                    ? autoVoiceTransitions[voice].getTargetFrequency() : autoFrequencies[voice];
-                targetRatio = autoHasTarget && autoRatioSourceHz > 20.0f
+                const float renderedTarget = autoVoiceTransitions[voice].hasTarget()
+                    && (autoVoiceTransitions[voice].isTransitioning() || !requestedActive)
+                    ? autoVoiceTransitions[voice].getTargetFrequency() : boundedFrequency;
+                targetRatio = boundedHasTarget && autoRatioSourceHz > 20.0f
                     ? renderedTarget * fineTuneRatios[voice] * driftRatio / autoRatioSourceHz
                     : voiceRatioSmoothed[voice];
             }
@@ -1625,10 +1713,10 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             // Only Manual/MIDI retain their original ratio glide. In Auto,
             // smoothing the quotient would bend even a HELD harmony whenever
             // the input note changes. Source compensation is already ramped.
-            if (autoHasTarget && !justActivated && !autoVoiceTransitions[voice].hasTarget())
+            if (boundedHasTarget && !justActivated && !autoVoiceTransitions[voice].hasTarget())
                 autoVoiceTransitions[voice].seedFromCurrentRatio(voiceRatioSmoothed[voice],
                     autoRatioSourceHz, fineTuneRatios[voice] * driftRatio);
-            if (autoEnabled)
+            if (boundedPitch)
                 voiceRatioSmoothed[voice] = targetRatio;
             else if (autoVoiceTransitions[voice].hasTarget() && autoRatioSourceHz > 20.0f)
                 // A mode change must not advance an inaudible legacy glide
@@ -1663,7 +1751,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             // Update the formant target at 1/8th sample rate. That is close
             // enough to follow a glide, avoids a per-sample logarithm, and
             // keeps the spectral compensation perceptually continuous.
-            if ((n & 7) == 0)
+            if (updateFormants)
             {
                 const float shiftSemitones = 12.0f * std::log2(
                     juce::jmax(0.01f, readRatio));
@@ -1673,16 +1761,17 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             }
 
             float raw;
-            if ((autoEnabled && (autoHasTarget || autoVoiceTransitions[voice].hasTarget()))
+            if ((boundedPitch && (boundedHasTarget || autoVoiceTransitions[voice].hasTarget()))
                 || autoVoiceTransitions[voice].isTransitioning())
             {
                 // If the user leaves Auto mid-fade, finish that <=8 ms blend
                 // before returning to the legacy reader. Never discard an
                 // audible old/new mixture at a mode boundary.
                 raw = autoVoiceTransitions[voice].process(harmonyVoices[voice], voiceBuffer,
-                    autoHasTarget ? autoFrequencies[voice] : autoVoiceTransitions[voice].getTargetFrequency(),
+                    boundedHasTarget ? boundedFrequency : autoVoiceTransitions[voice].getTargetFrequency(),
                     autoSourceHz, autoRatioSourceHz,
-                    fineTuneRatios[voice] * driftRatio * vibratoRatio, refinement, autoHasTarget);
+                    fineTuneRatios[voice] * driftRatio * vibratoRatio, refinement,
+                    boundedHasTarget && (requestedActive || !enhancedQuality));
             }
             else
             {
@@ -1695,27 +1784,38 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             // Colour before the final tone/de-ess stage.  This keeps the
             // harmonic warmth while the voice EQ removes brittle by-products.
             raw = harmonySaturators[voice].process(raw, voiceSaturationSmoothed[voice].getNextValue());
+            // MIDI and Auto notes can change inside a callback. Update their
+            // spectral targets at that note, rather than one host block later
+            // (which otherwise changes timbre with offline render buffer size).
+            if (enhancedQuality && voiceTargetMidi(voice) != voiceFilterNotes[voice])
+                updateVoiceCutoffs(voice);
             raw = harmonyFilters[voice].process(raw, 1.0f - 0.85f * instrumentBlend);
 
             raw *= (1.0f + hz.ampMod);
             if (mode == 1)
             {
                 const float velocityGain = 0.35f + 0.65f * midiAssignedVelocities[voice];
-                raw *= 1.0f + midiVelocitySensitivityNow * (velocityGain - 1.0f);
+                const float targetGain = 1.0f + midiVelocitySensitivityNow * (velocityGain - 1.0f);
+                velocityGains[voice] += (targetGain - velocityGains[voice]) * velocitySmoothingCoeff;
+                raw *= enhancedQuality ? velocityGains[voice] : targetGain;
             }
 
             // Modulating a short fractional delay is effectively a second
             // pitch shifter.  It was the remaining source of the sharp,
             // saw-like artefact when Humanize was raised.  Keep Micro Delay
             // stable; Humanize still supplies gentle pitch and level drift.
-            raw = harmonyMicroDelay[voice].process(raw, voiceMicroDelaySmoothed[voice].getNextValue());
+            const float classicDelay = harmonyMicroDelay[voice].process(raw, voiceMicroDelaySmoothed[voice].getNextValue());
+            const float revisedDelay = enhancedMicroDelay[voice].process(raw, vp[voice].microDelayMs);
+            raw = classicDelay + (revisedDelay - classicDelay) * qualityBlend;
             raw *= harmonyVoicing * gate * retargetGain;
 
             const float level = voiceLevelSmoothed[voice].getNextValue();
             const float effectiveGain = juce::jmax(0.0f, level * gate * retargetGain);
             stackGainSum += effectiveGain;
             stackGainSquares += effectiveGain * effectiveGain;
-            stackVoiceWeight += gate * retargetGain;
+            const float audibleParticipation = juce::jlimit(0.0f, 1.0f, level * 10.0f);
+            stackVoiceWeight += gate * retargetGain
+                * (1.0f + (audibleParticipation - 1.0f) * qualityBlend);
             visualVoicePeaks[voice] = juce::jmax(visualVoicePeaks[voice], std::abs(raw * level));
             const float pan = voicePanSmoothed[voice].getNextValue();
             const float panPos = (juce::jlimit(-1.0f, 1.0f, pan) * 0.5f + 0.5f)
@@ -1754,9 +1854,13 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
         const float sharedStack = 0.5f * (harmonySumL + harmonySumR);
         const float diffL = ambienceApL2.process(ambienceApL1.process(sharedStack));
         const float diffR = ambienceApR2.process(ambienceApR1.process(sharedStack));
+        const float revisedDiffL = enhancedApL2.process(enhancedApL1.process(sharedStack));
+        const float revisedDiffR = enhancedApR2.process(enhancedApR1.process(sharedStack));
         const float ambienceMix = juce::jlimit(0.0f, 0.5f, ambienceNow * 0.5f);
-        harmonySumL = harmonySumL * (1.0f - ambienceMix) + diffL * ambienceMix;
-        harmonySumR = harmonySumR * (1.0f - ambienceMix) + diffR * ambienceMix;
+        harmonySumL = harmonySumL * (1.0f - ambienceMix)
+            + (diffL + (revisedDiffL - diffL) * qualityBlend) * ambienceMix;
+        harmonySumR = harmonySumR * (1.0f - ambienceMix)
+            + (diffR + (revisedDiffR - diffR) * qualityBlend) * ambienceMix;
 
         float harmonyLevelNow = harmonyLevelSmoothed.getNextValue();
         float wetL = harmonySumL * harmonyLevelNow;
@@ -1773,6 +1877,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
         outL *= outputGain;
         outR *= outputGain;
         outputLimiter.process(outL, outR);
+        blockMinimumLimiterGain = juce::jmin(blockMinimumLimiterGain, outputLimiter.getCurrentGain());
         // A single invalid sample can otherwise persist in recursive filters
         // and present itself as crackle after a long session.
         if (!std::isfinite(outL)) outL = 0.0f;
@@ -1786,6 +1891,10 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
     }
 
     advanceQueuedMidiEvents(numSamples);
+    currentSleepingVoiceCount.store((int) std::count(voiceDspWasRunning.begin(),
+        voiceDspWasRunning.end(), false), std::memory_order_relaxed);
+    currentLimiterReductionDb.store(-20.0f * std::log10(juce::jmax(1.0e-8f,
+        blockMinimumLimiterGain)), std::memory_order_relaxed);
 
     for (int i = 0; i < kNumHarmonyVoices; ++i)
         currentVoiceVisualLevels[(size_t) i].store(juce::jlimit(0.0f, 1.0f, visualVoicePeaks[(size_t) i] * 2.4f));
@@ -1863,6 +1972,13 @@ void MirrorAudioProcessor::setStateInformation(const void* data, int sizeInBytes
                 parameter.setProperty("value", newDefaults[i], nullptr);
                 restored.appendChild(parameter, nullptr);
             }
+        if (!restored.getChildWithProperty("id", "qualityRevision").isValid())
+        {
+            juce::ValueTree quality("PARAM");
+            quality.setProperty("id", "qualityRevision", nullptr);
+            quality.setProperty("value", 0.0f, nullptr);
+            restored.appendChild(quality, nullptr);
+        }
         apvts.replaceState(restored);
     }
 }
