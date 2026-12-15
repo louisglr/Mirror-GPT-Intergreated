@@ -229,10 +229,11 @@ void heldHarmony(double rate)
     }
     std::cout << "Held harmony " << rate << " Hz: classic " << error[0]
         << " ct, recent " << error[1] << " ct\n";
-    // These are synthetic transition bounds, not a perceptual listening score.
-    // Their absolute limit prevents a relative improvement from masking a
-    // still-unacceptable regression; both modes use the same corrected reader.
-    expect(error[1] < 55.0,
+    // Build 46 measured 43.4, 9.1 and 17.1 cents on these synthetic
+    // transitions. A single 55-cent threshold missed a 48 kHz regression
+    // to 29 cents when testing short-period interpolation.
+    const double limit = rate == 48000.0 ? 15.0 : rate == 96000.0 ? 25.0 : 55.0;
+    expect(error[1] < limit,
         "recent detector source changes exceed held-harmony transient error bound");
     expect(error[1] < error[0] * 0.5,
         "recent detector did not halve held-harmony transition error");

@@ -6,6 +6,14 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Native macOS test architecture (both plugin slices are built)
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -13,7 +21,7 @@ permissions:
 jobs:
   build-macos:
     name: Universal build, native tests and AU/VST3 smoke
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
 
     steps:
       - name: Check out source
