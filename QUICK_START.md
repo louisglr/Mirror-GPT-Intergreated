@@ -57,6 +57,18 @@ voice levels, Lead Level and texture settings. Old sessions load Original and
 Harmony Mix 100% automatically. Tracking / Transition stay internally at their
 existing fixed settings; nonfunctional knobs are no longer displayed.
 
+For a subtle layer, start with **Close Double**. It uses two unison voices,
+detuned by four cents in opposite directions and delayed by 8 and 14 ms.
+**Low Ember** puts a third and an octave below the lead with a quiet double.
+**Open Fifth** adds a fifth and two octaves with very little timing variation.
+These intervals apply in Manual. Auto and MIDI choose the pitches themselves
+while keeping each preset's active voices, levels, colour and stereo placement.
+Changing performance or master settings keeps the preset name. Editing the
+texture switches to Custom so you can select the preset again to restore it.
+
+Typed values accept decimal commas or points. For example, enter `2,5 ms`
+for a voice delay or `-3.5 dB` for Output. Invalid text leaves the value intact.
+
 Double-click controls to reset. Click values to type. Percentages are displayed
 as whole numbers; dB, fine pitch and small delays retain one useful decimal.
 Pan / Pitch / Formant / Fine have centred neutral positions; amounts start at

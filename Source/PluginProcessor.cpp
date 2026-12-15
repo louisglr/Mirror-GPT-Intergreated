@@ -1230,6 +1230,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
     std::array<float, kNumHarmonyVoices> fineTuneRatios {};
     std::array<float, kNumHarmonyVoices> chromaticRatios {};
     std::array<float, kNumHarmonyVoices> manualScaleFrequencies {};
+    std::array<int, kNumHarmonyVoices> manualScaleNotes {};
     std::array<bool, kNumHarmonyVoices> participatingMidiVoices {};
     for (int i = 0; i < kNumHarmonyVoices; ++i)
     {
@@ -1259,6 +1260,7 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
             const auto& interval = kMusicalIntervals[(size_t) vp[(size_t) i].intervalIdx];
             const int targetMidi = PitchCorrector::shiftByScaleSteps(
                 manualScaleBaseMidi, rootNote, scaleType, interval.scaleSteps);
+            manualScaleNotes[(size_t) i] = targetMidi;
             manualScaleFrequencies[(size_t) i] = PitchCorrector::midiToFreq(targetMidi);
         }
     };
@@ -1271,16 +1273,15 @@ void MirrorAudioProcessor::processAudioBlock(juce::AudioBuffer<float>& buffer,
     // a little more filtering and de-essing before they turn brittle.
     const auto voiceTargetMidi = [&](size_t voice)
     {
-        const auto& interval = kMusicalIntervals[(size_t) vp[voice].intervalIdx];
-        int targetMidi = lastStableBaseMidi + interval.semitones;
-        if (scaleType != PitchCorrector::Chromatic && mode == 0)
-            targetMidi = PitchCorrector::shiftByScaleSteps(lastStableBaseMidi, rootNote,
-                                                            scaleType, interval.scaleSteps);
-        else if (mode == 1 && midiVoiceHasTargets[voice])
-            targetMidi = midiAssignedNotes[voice];
         if (autoEnabled && autoPlanner.getNotes()[voice] >= 0)
-            targetMidi = autoPlanner.getNotes()[voice];
-        return targetMidi;
+            return autoPlanner.getNotes()[voice];
+        if (mode == 1 && midiVoiceHasTargets[voice])
+            return midiAssignedNotes[voice];
+        // Reuse the note already computed for the pitch ratio. Refreshed at
+        // block start and before processing any change of the stable note.
+        if (mode == 0 && scaleType != PitchCorrector::Chromatic)
+            return manualScaleNotes[voice];
+        return lastStableBaseMidi + kMusicalIntervals[(size_t) vp[voice].intervalIdx].semitones;
     };
     const auto updateVoiceCutoffs = [&](size_t voice)
     {

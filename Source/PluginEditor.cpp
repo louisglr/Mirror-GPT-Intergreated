@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include "BuildInfo.h"
 #include <utility>
+#include <iterator>
 
 namespace
 {
@@ -16,6 +17,62 @@ namespace
     constexpr int kFirstPresetId = 2;
     constexpr int kMidiModeItemId = 2;
     constexpr int kAutoModeItemId = 3;
+
+    struct VoicePreset
+    {
+        bool enabled;
+        int interval;
+        float level, pan, formant, cents, tone, saturation, delayMs, vibrato, rate;
+    };
+
+    struct FactoryPreset
+    {
+        const char* name;
+        int style;
+        float humanize, character, spread, ambience, dry, saturation;
+        VoicePreset voices[kNumHarmonyVoices];
+    };
+
+    // Preserve the original three positions. Specify even muted voices so
+    // enabling one later never inherits settings from an unrelated sound.
+    constexpr FactoryPreset factoryPresets[] {
+        { "Glass Bloom", 0, 0.10f, 0.00f, 0.50f, 0.16f, 0.18f, 0.04f, {
+            { true, 0, 0.70f, -0.22f, -0.08f, -4.0f, 0.14f, 0.02f, 0.0f, 0.00f, 0.42f },
+            { true, 3, 0.56f, 0.22f, -0.14f, 5.0f, 0.20f, 0.03f, 1.5f, 0.02f, 0.47f },
+            { true, 7, 0.42f, -0.45f, -0.20f, -7.0f, 0.30f, 0.03f, 3.0f, 0.01f, 0.39f },
+            { true, 13, 0.30f, 0.45f, 0.10f, 8.0f, 0.38f, 0.02f, 5.0f, 0.01f, 0.53f }
+        } },
+        { "Fractured Light", 2, 0.32f, 0.08f, 0.86f, 0.25f, 0.32f, 0.04f, {
+            { true, 3, 0.64f, -0.62f, -0.12f, -5.0f, 0.16f, 0.03f, 0.0f, 0.03f, 0.38f },
+            { true, 7, 0.58f, 0.58f, -0.18f, 6.0f, 0.24f, 0.04f, 2.0f, 0.02f, 0.46f },
+            { true, 14, 0.38f, -0.18f, -0.28f, -9.0f, 0.36f, 0.04f, 4.0f, 0.03f, 0.34f },
+            { true, 4, 0.28f, 0.30f, 0.05f, 9.0f, 0.42f, 0.02f, 6.0f, 0.02f, 0.51f }
+        } },
+        { "Night Choir", 3, 0.24f, 0.10f, 0.95f, 0.30f, 0.42f, 0.04f, {
+            { true, 3, 0.68f, -0.72f, -0.04f, -3.0f, 0.10f, 0.04f, 0.0f, 0.04f, 0.43f },
+            { true, 7, 0.64f, 0.72f, -0.14f, 4.0f, 0.18f, 0.05f, 2.5f, 0.04f, 0.49f },
+            { true, 13, 0.42f, -0.25f, -0.22f, -8.0f, 0.30f, 0.05f, 5.0f, 0.03f, 0.37f },
+            { true, 14, 0.34f, 0.28f, 0.12f, 8.0f, 0.40f, 0.03f, 7.0f, 0.03f, 0.56f }
+        } },
+        { "Close Double", 0, 0.09f, 0.02f, 0.54f, 0.05f, 0.84f, 0.02f, {
+            { true,   0, 0.26f, -0.38f, -0.04f, -4.0f, 0.14f, 0.02f,  8.0f, 0.00f, 0.39f },
+            { true,   0, 0.26f,  0.38f,  0.04f,  4.0f, 0.18f, 0.02f, 14.0f, 0.00f, 0.46f },
+            { false,  7, 0.15f, -0.55f, -0.08f, -2.0f, 0.26f, 0.02f,  6.0f, 0.01f, 0.36f },
+            { false, 14, 0.12f,  0.14f,  0.08f,  2.0f, 0.35f, 0.03f,  3.0f, 0.00f, 0.41f }
+        } },
+        { "Low Ember", 1, 0.15f, 0.06f, 0.58f, 0.12f, 0.75f, 0.05f, {
+            { true,   4, 0.40f, -0.26f, -0.06f, -2.0f, 0.30f, 0.06f,  2.0f, 0.01f, 0.38f },
+            { true,  14, 0.24f,  0.02f,  0.12f,  0.0f, 0.38f, 0.08f,  0.0f, 0.00f, 0.33f },
+            { true,   0, 0.18f,  0.46f, -0.11f,  5.0f, 0.42f, 0.04f, 11.0f, 0.02f, 0.43f },
+            { false,  7, 0.13f, -0.50f, -0.15f, -4.0f, 0.44f, 0.03f,  7.0f, 0.01f, 0.47f }
+        } },
+        { "Open Fifth", 0, 0.05f, 0.01f, 0.74f, 0.10f, 0.68f, 0.02f, {
+            { true,  7, 0.41f, -0.39f, -0.09f, -1.0f, 0.16f, 0.02f, 0.0f, 0.00f, 0.41f },
+            { true, 14, 0.26f,  0.04f,  0.09f,  0.0f, 0.27f, 0.04f, 1.0f, 0.00f, 0.38f },
+            { true, 13, 0.20f,  0.53f, -0.16f,  2.0f, 0.34f, 0.02f, 3.0f, 0.00f, 0.48f },
+            { true,  8, 0.12f,  0.28f,  0.03f, -2.0f, 0.29f, 0.03f, 6.0f, 0.00f, 0.36f }
+        } }
+    };
 
 }
 
@@ -114,7 +171,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     inputProfileBox.setTooltip("Instruments is for a single melodic source: sax, trumpet, flute or similar. Preserves more overtones, quiet dynamics and expressive pitch movement. Not a polyphonic chord tracker.");
     addAndMakeVisible(inputProfileBox);
     inputProfileAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "inputProfile", inputProfileBox);
-    inputProfileBox.onChange = [this] { updateModeDependentControls(); markPresetAsCustom(); };
+    inputProfileBox.onChange = [this] { updateModeDependentControls(); };
     inputProfileLabel.setText("SOURCE", juce::dontSendNotification);
     inputProfileLabel.setTooltip(inputProfileBox.getTooltip());
     inputProfileLabel.setColour(juce::Label::textColourId, kTextDim);
@@ -126,7 +183,6 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     autoVoicingBox.setTooltip("Close keeps a compact chord; Open makes space around the melody; Air favours octave space. Only enabled voices participate.");
     addAndMakeVisible(autoVoicingBox);
     autoVoicingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "autoVoicing", autoVoicingBox);
-    autoVoicingBox.onChange = [this] { markPresetAsCustom(); };
     autoVoicingLabel.setText("VOICING", juce::dontSendNotification);
     autoVoicingLabel.setTooltip(autoVoicingBox.getTooltip());
     autoVoicingLabel.setColour(juce::Label::textColourId, kTextDim);
@@ -140,7 +196,6 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     autoMotionBox.setTooltip("How quickly Auto changes harmony when your melody moves. Slow holds through brief passing notes; Balanced is the middle ground; Fast follows shorter notes. This does not change audio latency or vibrato.");
     addAndMakeVisible(autoMotionBox);
     autoMotionAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(audioProcessor.apvts, "autoMotion", autoMotionBox);
-    autoMotionBox.onChange = [this] { markPresetAsCustom(); };
     autoMotionLabel.setText("RESPONSE", juce::dontSendNotification);
     autoMotionLabel.setComponentID("autoMotionLabel");
     autoMotionLabel.setTooltip(autoMotionBox.getTooltip());
@@ -160,7 +215,6 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(vocalRangeBox);
     vocalRangeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "vocalRange", vocalRangeBox);
-    vocalRangeBox.onChange = [this] { markPresetAsCustom(); };
     vocalRangeLabel.setText("TRACKING RANGE", juce::dontSendNotification);
     vocalRangeLabel.setTooltip(vocalRangeBox.getTooltip());
     vocalRangeLabel.setFont(juce::Font(juce::FontOptions(10.0f)));
@@ -194,9 +248,9 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     presetBox.setComponentID("preset");
     presetBox.setTooltip("Loads a ready-made harmony texture, including its Advanced settings. Key, Scale, Mode, Tracking Range, MIDI response, Sound Version, Harmony Mix and Output are preserved; lead and individual voice levels can change.");
     presetBox.addSeparator();
-    presetBox.addItem("Glass Bloom", kFirstPresetId);
-    presetBox.addItem("Fractured Light", kFirstPresetId + 1);
-    presetBox.addItem("Night Choir", kFirstPresetId + 2);
+    int presetId = kFirstPresetId;
+    for (const auto& preset : factoryPresets)
+        presetBox.addItem(preset.name, presetId++);
     presetBox.setSelectedId(kPresetCustomId, juce::dontSendNotification);
     presetBox.onChange = [this]
     {
@@ -259,12 +313,12 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
         return juce::String(juce::roundToInt(juce::jlimit(0.0, 1.0, value) * 100.0)) + "%";
     };
     midiVelocityKnob.slider.setTooltip("How much MIDI note velocity changes the harmony level.");
+    midiVelocityKnob.label.setTooltip(midiVelocityKnob.slider.getTooltip());
 
     midiVoicingBox.addItemList({ "Close", "Open", "Wide" }, 1);
     addAndMakeVisible(midiVoicingBox);
     midiVoicingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "midiVoicing", midiVoicingBox);
-    midiVoicingBox.onChange = [this] { markPresetAsCustom(); };
     midiVoicingBox.setTooltip("Close keeps the played register; Open spreads the chord using a drop-2 layout; Wide separates the lower and upper notes by octaves. Extra voices repeat chord tones.");
     midiVoicingLabel.setText("VOICING", juce::dontSendNotification);
     midiVoicingLabel.setTooltip(midiVoicingBox.getTooltip());
@@ -275,7 +329,6 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(midiInversionBox);
     midiInversionAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "midiInversion", midiInversionBox);
-    midiInversionBox.onChange = [this] { markPresetAsCustom(); };
     midiInversionBox.setTooltip("Choose the MIDI chord inversion, or let Auto minimise voice movement.");
     midiInversionLabel.setText("INVERSION", juce::dontSendNotification);
     midiInversionLabel.setTooltip(midiInversionBox.getTooltip());
@@ -286,7 +339,6 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     addAndMakeVisible(midiTimingBox);
     midiTimingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.apvts, "midiTiming", midiTimingBox);
-    midiTimingBox.onChange = [this] { markPresetAsCustom(); };
     midiTimingBox.setTooltip("Live responds at the incoming MIDI sample. Aligned delays chord changes to the processed vocal.");
     midiTimingLabel.setText("MIDI TIMING", juce::dontSendNotification);
     midiTimingLabel.setTooltip(midiTimingBox.getTooltip());
@@ -455,7 +507,8 @@ juce::String MirrorAudioProcessorEditor::getDiagnosticSummary() const
         + "\nOS: " + juce::SystemStats::getOperatingSystemName();
     for (const auto* id : { "rootNote", "scaleType", "vocalRange", "harmonyStyle",
                            "autoVoicing", "autoMotion", "midiVoicing", "midiInversion", "midiTiming",
-                           "midiVelocity", "freeze", "dry", "dryPitch", "humanize", "character",
+                           "midiVelocity", "freeze", "dry", "dryPitch", "dryPan", "dryWidth", "dryFormant",
+                           "humanize", "character",
                            "spread", "ambience", "globalSaturation", "harmonyMix", "outputGain" })
         info += "\n" + juce::String(id) + ": " + value(id);
     for (int voice = 1; voice <= kNumHarmonyVoices; ++voice)
@@ -485,9 +538,9 @@ void MirrorAudioProcessorEditor::setupKnob(KnobWithLabel& k, const juce::String&
     k.label.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::plain)));
     addAndMakeVisible(k.label);
 
-    // SliderAttachment uses Slider::Listener rather than this callback, so
-    // this remains a safe way to record a hands-on edit as Custom.
-    k.slider.onValueChange = [this] { markPresetAsCustom(); };
+    // Master balance and performance controls are independent of the patch.
+    if (paramId != "harmonyMix" && paramId != "outputGain" && paramId != "midiVelocity")
+        k.slider.onValueChange = [this] { markPresetAsCustom(); };
 
     k.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(
         audioProcessor.apvts, paramId, k.slider);
@@ -757,107 +810,52 @@ void MirrorAudioProcessorEditor::showPage(int pageIndex)
 
 void MirrorAudioProcessorEditor::applyPreset(int presetIndex)
 {
+    if (presetIndex < 1 || presetIndex > static_cast<int>(std::size(factoryPresets)))
+    {
+        presetBox.setSelectedId(kPresetCustomId, juce::dontSendNotification);
+        return;
+    }
+    const auto& preset = factoryPresets[presetIndex - 1];
     const juce::ScopedValueSetter<bool> applyingPreset(isApplyingPreset, true);
-    auto& apvts = audioProcessor.apvts;
-
     auto set = [&](const juce::String& id, float value)
     {
-        if (auto* p = apvts.getParameter(id))
+        if (auto* p = audioProcessor.apvts.getParameter(id))
         {
+            const float normalised = p->convertTo0to1(value);
+            if (p->getValue() == normalised)
+                return;
             p->beginChangeGesture();
-            p->setValueNotifyingHost(p->convertTo0to1(value));
+            p->setValueNotifyingHost(normalised);
             p->endChangeGesture();
         }
-    };
-    auto setChoice = [&](const juce::String& id, int choiceIndex, int numChoices)
-    {
-        if (auto* p = apvts.getParameter(id))
-        {
-            p->beginChangeGesture();
-            p->setValueNotifyingHost((float) choiceIndex / (float) juce::jmax(1, numChoices - 1));
-            p->endChangeGesture();
-        }
-    };
-    auto voice = [&](int i, bool enable, int intervalIdx, float level, float pan)
-    {
-        juce::String idx(i + 1);
-        static constexpr float tone[kNumHarmonyVoices] = { 0.06f, 0.10f, 0.14f, 0.18f };
-        static constexpr float saturation[kNumHarmonyVoices] = { 0.02f, 0.03f, 0.04f, 0.05f };
-        static constexpr float microDelayMs[kNumHarmonyVoices] = { 0.0f, 2.0f, 4.0f, 6.0f };
-        set("voiceEnable" + idx, enable ? 1.0f : 0.0f);
-        set("voiceSolo" + idx, 0.0f);
-        setChoice("voiceInterval" + idx, intervalIdx, kNumMusicalIntervals);
-        set("voiceLevel" + idx, level);
-        set("voicePan" + idx, pan);
-        set("voiceFormant" + idx, 0.0f);
-        set("voiceFineTune" + idx, 0.0f);
-        set("voiceTone" + idx, tone[i]);
-        set("voiceSaturation" + idx, saturation[i]);
-        set("voiceMicroDelay" + idx, microDelayMs[i]);
-        set("voiceVibrato" + idx, 0.0f);
-        set("voiceVibratoRate" + idx, 0.45f);
-    };
-    auto advanced = [&](int i, float formant, float fineTune, float tone, float saturation,
-                        float microDelayMs, float vibrato, float vibratoRate)
-    {
-        juce::String idx(i + 1);
-        set("voiceFormant" + idx, formant);
-        set("voiceFineTune" + idx, fineTune);
-        set("voiceTone" + idx, tone);
-        set("voiceSaturation" + idx, saturation);
-        set("voiceMicroDelay" + idx, microDelayMs);
-        set("voiceVibrato" + idx, vibrato);
-        set("voiceVibratoRate" + idx, vibratoRate);
     };
 
-    // A preset should be deterministic: reset the controls outside a voice
-    // column as well as the visible voice parameters. Key, Scale, Mode, Freeze,
-    // Tracking Range, MIDI response and routing deliberately remain untouched: they are live
-    // musical context, not a hidden part of a named texture.
+    // Only recall texture. Preserve the song, performance and master controls.
     set("dryPan", 0.0f); set("dryFormant", 0.0f); set("dryPitch", 0.0f); set("dryWidth", 0.5f);
-    set("globalSaturation", 0.04f); // Preserve master Output / Harmony Mix.
-    // These three legacy controls are deliberately fixed at unity in the DSP
-    // for a coherent, tight default. Keep preset/UI state honest as well.
     set("harmony", 1.0f); set("tracking", 1.0f); set("glide", 1.0f);
-    setChoice("harmonyStyle", 1, 4);
-
-    switch (presetIndex)
+    set("globalSaturation", preset.saturation);
+    set("harmonyStyle", static_cast<float>(preset.style));
+    set("humanize", preset.humanize);
+    set("character", preset.character);
+    set("spread", preset.spread);
+    set("ambience", preset.ambience);
+    set("dry", preset.dry);
+    for (int i = 0; i < kNumHarmonyVoices; ++i)
     {
-        case 1:
-            setChoice("harmonyStyle", 0, 4);
-            set("humanize", 0.10f); set("character", 0.0f); set("spread", 0.5f); set("ambience", 0.16f);
-            set("dry", 0.18f);
-            voice(0, true, 0, 0.70f, -0.22f); voice(1, true, 3, 0.56f, 0.22f); voice(2, true, 7, 0.42f, -0.45f); voice(3, true, 13, 0.30f, 0.45f);
-            advanced(0, -0.08f, -4.0f, 0.14f, 0.02f, 0.0f, 0.00f, 0.42f);
-            advanced(1, -0.14f, 5.0f, 0.20f, 0.03f, 1.5f, 0.02f, 0.47f);
-            advanced(2, -0.20f, -7.0f, 0.30f, 0.03f, 3.0f, 0.01f, 0.39f);
-            advanced(3, 0.10f, 8.0f, 0.38f, 0.02f, 5.0f, 0.01f, 0.53f);
-            break;
-        case 2:
-            setChoice("harmonyStyle", 2, 4);
-            set("humanize", 0.32f); set("character", 0.08f); set("spread", 0.86f); set("ambience", 0.25f);
-            set("dry", 0.32f);
-            voice(0, true, 3, 0.64f, -0.62f); voice(1, true, 7, 0.58f, 0.58f); voice(2, true, 14, 0.38f, -0.18f); voice(3, true, 4, 0.28f, 0.30f);
-            advanced(0, -0.12f, -5.0f, 0.16f, 0.03f, 0.0f, 0.03f, 0.38f);
-            advanced(1, -0.18f, 6.0f, 0.24f, 0.04f, 2.0f, 0.02f, 0.46f);
-            advanced(2, -0.28f, -9.0f, 0.36f, 0.04f, 4.0f, 0.03f, 0.34f);
-            advanced(3, 0.05f, 9.0f, 0.42f, 0.02f, 6.0f, 0.02f, 0.51f);
-            break;
-        case 3:
-            setChoice("harmonyStyle", 3, 4);
-            set("humanize", 0.24f); set("character", 0.10f); set("spread", 0.95f); set("ambience", 0.30f);
-            set("dry", 0.42f);
-            voice(0, true, 3, 0.68f, -0.72f); voice(1, true, 7, 0.64f, 0.72f); voice(2, true, 13, 0.42f, -0.25f); voice(3, true, 14, 0.34f, 0.28f);
-            advanced(0, -0.04f, -3.0f, 0.10f, 0.04f, 0.0f, 0.04f, 0.43f);
-            advanced(1, -0.14f, 4.0f, 0.18f, 0.05f, 2.5f, 0.04f, 0.49f);
-            advanced(2, -0.22f, -8.0f, 0.30f, 0.05f, 5.0f, 0.03f, 0.37f);
-            advanced(3, 0.12f, 8.0f, 0.40f, 0.03f, 7.0f, 0.03f, 0.56f);
-            break;
-        default:
-            // A selector that is not state-backed must be honest about an
-            // unknown choice rather than silently claiming a different patch.
-            presetBox.setSelectedId(kPresetCustomId, juce::dontSendNotification);
-            return;
+        const auto& v = preset.voices[i];
+        const juce::String idx(i + 1);
+        set("voiceEnable" + idx, v.enabled ? 1.0f : 0.0f);
+        set("voiceSolo" + idx, 0.0f);
+        set("voiceInterval" + idx, static_cast<float>(v.interval));
+        set("voiceLevel" + idx, v.level);
+        set("voicePan" + idx, v.pan);
+        set("voiceFormant" + idx, v.formant);
+        set("voiceFineTune" + idx, v.cents);
+        set("voiceTone" + idx, v.tone);
+        set("voiceSaturation" + idx, v.saturation);
+        set("voiceMicroDelay" + idx, v.delayMs);
+        set("voiceVibrato" + idx, v.vibrato);
+        set("voiceVibratoRate" + idx, v.rate);
     }
 }
 
@@ -896,12 +894,29 @@ void MirrorAudioProcessorEditor::configureValueDisplay(juce::Slider& slider, con
         if (rate) return juce::String(3.0 + 4.2*value + voiceIndex*0.12, 1) + " Hz";
         return juce::String(bipolar && value > 0 ? "+" : "") + juce::String(juce::roundToInt(value*(width ? 200 : 100))) + "%";
     };
-    slider.valueFromTextFunction = [=](const juce::String& text) -> double
+    const juce::String unit = level || db ? "dB" : cents ? "ct" : pitch ? "st"
+                            : delay ? "ms" : rate ? "Hz" : "%";
+    slider.valueFromTextFunction = [=, &slider](const juce::String& text) -> double
     {
-        const auto cleaned = text.trim();
-        const double number = cleaned.retainCharacters("0123456789.-+").getDoubleValue();
-        if (level) return cleaned.equalsIgnoreCase("Off") ? 0.0 : juce::Decibels::decibelsToGain(number);
-        if (pan) return cleaned.equalsIgnoreCase("Centre") ? 0.0 : number*(cleaned.startsWithIgnoreCase("L") ? -0.01 : 0.01);
+        auto cleaned = text.trim().replaceCharacter(',', '.').replaceCharacter(0x2212, '-');
+        if (level && cleaned.equalsIgnoreCase("Off")) return 0.0;
+        if (pan && (cleaned.equalsIgnoreCase("Centre") || cleaned.equalsIgnoreCase("Center"))) return 0.0;
+        const bool left = pan && cleaned.startsWithIgnoreCase("L");
+        const bool right = pan && cleaned.startsWithIgnoreCase("R");
+        if (left || right) cleaned = cleaned.substring(1).trimStart();
+        if (cleaned.endsWithIgnoreCase(unit)) cleaned = cleaned.dropLastCharacters(unit.length()).trimEnd();
+
+        // Validate the entire number. Stripping non-digits turned "2,5" into
+        // 25 and converted an empty Level field into an unexpected 0 dB.
+        const bool negative = cleaned.startsWithChar('-');
+        if (negative || cleaned.startsWithChar('+')) cleaned = cleaned.substring(1);
+        if (!cleaned.containsAnyOf("0123456789") || !cleaned.containsOnly("0123456789.")
+            || cleaned.indexOfChar('.') != cleaned.lastIndexOfChar('.') || (right && negative))
+            return slider.getValue();
+        const double number = (negative || left ? -1.0 : 1.0) * cleaned.getDoubleValue();
+        if (!std::isfinite(number)) return slider.getValue();
+        if (level) return juce::Decibels::decibelsToGain(juce::jmin(number, 0.0));
+        if (pan) return number * 0.01;
         if (rate) return (number - 3.0 - voiceIndex*0.12) / 4.2;
         if (db || cents || pitch || delay) return number;
         return number / (width ? 200.0 : 100.0);

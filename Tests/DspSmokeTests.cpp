@@ -281,6 +281,66 @@ void testSaturatorAndReset()
            "voice history exposed pre-reset circular-buffer contents");
 }
 
+void testVoiceFilterResponse()
+{
+    for (const double sr : { 44100.0, 48000.0, 96000.0, 176400.0, 192000.0 })
+    {
+        // Start from the default 100 Hz cutoff so each case exercises the
+        // coefficient ramp. 100 -> 110 Hz could become unstable at 192 kHz.
+        for (const double hp : { 35.0, 110.0 })
+        {
+            VoiceFilter filter;
+            filter.prepare(sr);
+            filter.setCutoffs((float) hp, 12000.0f);
+            const double tone = hp == 35.0 ? hp : 440.0;
+            const auto context = " at " + std::to_string((int) sr) + " Hz, HP "
+                + std::to_string((int) hp) + " Hz";
+            // Both tones complete an integer number of cycles in 200 ms.
+            const int window = (int) std::lround(0.2 * sr);
+            double inputPower = 0.0, outputPower = 0.0;
+            bool bounded = true;
+            for (int i = 0; i < 2 * window; ++i)
+            {
+                const double x = 0.1 * std::sin(juce::MathConstants<double>::twoPi
+                    * tone * (double) i / sr);
+                const double y = filter.process((float) x, 0.0f);
+                bounded = bounded && std::isfinite(y) && std::abs(y) < 0.25;
+                if (i >= window)
+                {
+                    inputPower += x * x;
+                    outputPower += y * y;
+                }
+            }
+            expect(bounded, "voice filter produced an unsafe transient" + context);
+
+            // Independent, bilinear-warped Butterworth magnitude prediction.
+            // At 35 Hz this checks the -3.01 dB corner, at 440 Hz the passband.
+            const auto warped = [sr] (double hz)
+            {
+                return std::tan(juce::MathConstants<double>::pi * hz / sr);
+            };
+            const double expected = 1.0 / std::sqrt(
+                (1.0 + std::pow(warped(hp) / warped(tone), 4))
+                * (1.0 + std::pow(warped(tone) / warped(12000.0), 4)));
+            const double measured = std::sqrt(outputPower / inputPower);
+            expect(std::abs(measured - expected) < 1.0e-4,
+                   "voice filter settled gain " + std::to_string(measured)
+                       + " differs from " + std::to_string(expected) + context);
+
+            bool decayed = true;
+            for (int i = 0; i < window; ++i)
+            {
+                const float y = filter.process(0.0f, 0.0f);
+                if (i >= 3 * window / 4)
+                    decayed = decayed && std::abs(y) < 1.0e-6f;
+            }
+            expect(decayed, "voice filter continued ringing after silence" + context);
+            filter.reset();
+            expect(filter.process(0.0f) == 0.0f, "voice filter reset retained audio" + context);
+        }
+    }
+}
+
 void testDefensiveRecovery()
 {
     const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -337,6 +397,7 @@ int main()
     testMidiOwnership();
     testInterpolationBoundary();
     testSaturatorAndReset();
+    testVoiceFilterResponse();
     testDefensiveRecovery();
 
     if (failures != 0)

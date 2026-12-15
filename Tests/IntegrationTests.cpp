@@ -215,6 +215,54 @@ void click(juce::Component& editor, const juce::String& text, bool toggle = fals
         }
     check(false, "missing navigation button");
 }
+void valueEntryTests()
+{
+    MirrorAudioProcessor p;
+    prepare(p);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
+    const auto enter = [&](const char* id, const juce::String& text, double expected)
+    {
+        auto* slider = dynamic_cast<juce::Slider*>(component(*editor, id));
+        check(slider != nullptr, "missing editable slider");
+        if (!slider) return;
+        slider->setValue(slider->getValueFromText(text), juce::sendNotificationSync);
+        const auto message = juce::String("incorrect typed value for ") + id + " [" + text + "]";
+        check(std::abs(get(p, id) - expected) < 0.0011, message.toRawUTF8());
+    };
+    enter("outputGain", "-3,5 dB", -3.5);
+    enter("outputGain", "4..5 dB", -3.5);
+    enter("voiceMicroDelay1", "2,5 ms", 2.5);
+    enter("voiceFineTune1", juce::String::fromUTF8("\xe2\x88\x92" "3,5 ct"), -3.5);
+    enter("dryPitch", "+1.5 st", 1.5);
+    enter("voicePan1", "L 42", -0.42);
+    enter("voicePan1", "Centre", 0.0);
+    enter("voicePan1", "R 30", 0.30);
+    enter("dryWidth", "150%", 0.75);
+    enter("voiceVibratoRate1", "5,1 Hz", 0.5);
+    enter("dry", "Off", 0.0);
+    for (const auto* invalid : { "", "garbage", "1.2.3 dB", "-1 ms", "--3 dB" })
+        enter("dry", invalid, 0.0);
+    enter("dry", "-6,0 dB", juce::Decibels::decibelsToGain(-6.0));
+
+    auto* preset = dynamic_cast<juce::ComboBox*>(component(*editor, "preset"));
+    check(preset != nullptr, "preset selector missing during editing");
+    if (!preset) return;
+    preset->setSelectedId(2, juce::sendNotificationSync);
+    const auto tuning = get(p, "voiceFineTune1");
+    enter("harmonyMix", "37,5%", 0.375);
+    enter("midiVelocity", "52%", 0.52);
+    enter("outputGain", "+1.5 dB", 1.5);
+    set(p, "inputProfile", 1); set(p, "vocalRange", 2);
+    set(p, "autoVoicing", 2); set(p, "autoMotion", 2);
+    set(p, "midiVoicing", 2); set(p, "midiInversion", 1); set(p, "midiTiming", 1);
+    check(preset->getSelectedId() == 2, "performance settings cleared the preset name");
+    enter("voiceFineTune1", "-12,5 ct", -12.5);
+    check(preset->getSelectedId() == 1, "editing an Advanced control did not mark the patch as custom");
+    preset->setSelectedId(2, juce::sendNotificationSync);
+    check(std::abs(get(p, "voiceFineTune1") - tuning) < 0.001f
+          && std::abs(get(p, "harmonyMix") - 0.375f) < 0.001f,
+          "reselecting a preset did not restore its texture while keeping the master balance");
+}
 void uiTests(const juce::File& snapshots)
 {
     MirrorAudioProcessor p;
@@ -231,6 +279,8 @@ void uiTests(const juce::File& snapshots)
     check(diagnostic.contains("MIRROR") && diagnostic.containsIgnoreCase("latency")
         && diagnostic.containsIgnoreCase("mode") && diagnostic.containsIgnoreCase("source"),
           "support diagnostic omits essential build/audio context");
+    check(diagnostic.contains("dryPan:") && diagnostic.contains("dryWidth:") && diagnostic.contains("dryFormant:"),
+          "support diagnostic omits lead settings");
     check(beforeDiagnostic.isEquivalentTo(p.apvts.copyState()), "reading diagnostic changed sound state");
     auto* help = dynamic_cast<juce::Label*>(component(*editor, "controlHelp"));
     check(help && help->isVisible(), "plain-language help footer missing");
@@ -337,6 +387,73 @@ void uiTests(const juce::File& snapshots)
     check(get(p,"inputProfile") == 1 && get(p,"autoHarmony") == 1, "preset overwrote Source / Auto context");
     check(get(p,"vocalRange") == 3 && std::abs(get(p,"midiVelocity") - 0.73f) < 0.001f,
           "preset overwrote Tracking Range or MIDI Velocity performance context");
+}
+
+void factoryPresetTests()
+{
+    constexpr int enabledCounts[] { 4, 4, 4, 2, 3, 4 };
+    constexpr int firstIntervals[] { 0, 3, 3, 0, 4, 7 };
+    constexpr float secondDelays[] { 1.5f, 2.0f, 2.5f, 14.0f, 0.0f, 1.0f };
+    MirrorAudioProcessor p;
+    check(get(p, "engineQuality") == 1 && get(p, "qualityRevision") == 1,
+          "fresh instance must default to Refined and Enhanced");
+    prepare(p);
+    std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
+    auto* box = dynamic_cast<juce::ComboBox*>(component(*editor, "preset"));
+    check(box && box->getNumItems() == 7, "expected Custom and six factory sounds");
+    if (!box) return;
+    for (int i = 0; i < 6; ++i)
+    {
+        const float version = float(i % 2);
+        set(p, "qualityRevision", version); set(p, "engineQuality", 1.0f - version);
+        set(p, "rootNote", 9); set(p, "scaleType", 2);
+        set(p, "harmonyMix", 0.42f); set(p, "outputGain", -3.5f);
+        set(p, "voiceSolo4", 1); set(p, "voiceMicroDelay2", 40);
+        set(p, "inputProfile", version); set(p, "autoMotion", 2); set(p, "autoVoicing", 0);
+        box->setSelectedId(2 + i, juce::sendNotificationSync);
+        int enabled = 0;
+        for (int voice = 1; voice <= 4; ++voice)
+            enabled += int(get(p, "voiceEnable" + juce::String(voice)));
+        check(enabled == enabledCounts[i] && get(p, "voiceSolo4") == 0,
+              "factory preset did not recall the intended voice group");
+        check(get(p, "voiceInterval1") == firstIntervals[i]
+              && std::abs(get(p, "voiceMicroDelay2") - secondDelays[i]) < 0.001f,
+              "factory preset recalled the wrong interval or Advanced settings");
+        check(get(p, "qualityRevision") == version && get(p, "engineQuality") == 1.0f - version
+              && get(p, "rootNote") == 9 && get(p, "scaleType") == 2
+              && get(p, "inputProfile") == version && get(p, "autoMotion") == 2
+              && get(p, "autoVoicing") == 0 && std::abs(get(p, "outputGain") + 3.5f) < 0.001f
+              && std::abs(get(p, "harmonyMix") - 0.42f) < 0.001f,
+              "factory preset changed a song, sound version or master setting");
+
+        // Test the generated bus in isolation. An audible dry lead must not
+        // mask an empty preset, a stuck solo or a broken interval selection.
+        set(p, "dry", 0);
+        p.reset();
+        juce::AudioBuffer<float> audio(2, 128);
+        juce::MidiBuffer midi;
+        double energy = 0.0;
+        bool clean = true;
+        for (int b = 0; b < 160; ++b)
+        {
+            for (int n = 0; n < 128; ++n)
+            {
+                const float x = 0.15f * float(std::sin(juce::MathConstants<double>::twoPi
+                                                     * 220.0 * (128 * b + n) / 48000.0));
+                audio.setSample(0, n, x); audio.setSample(1, n, x);
+            }
+            p.processBlock(audio, midi);
+            if (b < 80) continue;
+            for (int c = 0; c < 2; ++c)
+                for (int n = 0; n < 128; ++n)
+                {
+                    const float x = audio.getSample(c, n);
+                    clean = clean && std::isfinite(x) && std::abs(x) <= 0.986f;
+                    energy += x * x;
+                }
+        }
+        check(clean && energy > 0.001, "factory sound produced invalid or silent harmony audio");
+    }
 }
 
 void mutedVoiceIsolationTest()
@@ -614,6 +731,7 @@ int main(int argc, char** argv)
     automationStressTest(44100); automationStressTest(48000); automationStressTest(96000);
     autoInstrumentTests(44100); autoInstrumentTests(48000); autoInstrumentTests(96000);
     autoFastNoteTests(44100); autoFastNoteTests(48000); autoFastNoteTests(96000);
+    valueEntryTests(); factoryPresetTests();
     uiTests(argc > 1 ? juce::File(juce::String::fromUTF8(argv[1])) : juce::File {});
     std::cout << (failures ? "Integration tests FAILED\n" : "Integration tests passed\n");
     return failures ? 1 : 0;

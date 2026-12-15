@@ -21,20 +21,23 @@
 
 ## Verification status
 
-The previous **Build 43**, source commit
-`dffe9c27210cb0675c678dab43d6428cf547dcc2`, passed a universal arm64/x86_64
-Release build, its four CTest suites, AU validation and ad-hoc bundle signature
-checks. Six actual editor screenshots were captured and reviewed. That build
-did not include an independent VST3 host test or native execution on both
-architectures. See [the recorded workflow run](https://github.com/louisglr/Mirror-GPT-Intergreated/actions/runs/43262110528).
+[Build 46](https://github.com/louisglr/Mirror-GPT-Intergreated/actions/runs/46707705531)
+passed the macOS universal build, CTest, AU validation and VST3 host smoke
+at source revision `5d5c98ea6faef87adc21b23b8509e2de6f03d3bb`.
 
-**The newer local quality work is a separate, unshipped change set.** It adds
-Sound Version (Classic / Enhanced), revised MIDI transitions, corrected ensemble
-effects, smoother style mappings, persistent performance settings and build
-diagnostics. Native compilation, the enlarged CTest suite, the new VST3 host
-smoke executable and actual editor screenshots remain required for this source.
-Portable core tests are useful evidence for their tested algorithms; they do not
-validate the JUCE wrappers, target DAWs or the new UI layout.
+### Quality pass — 2026-12-15
+
+- Double-precision biquad state and smoothing address large high-pass response
+  errors and instability at high sample rates. This stability fix applies to
+  both sound versions. Bass balance can change in previously affected sessions.
+- Enhanced refines short-period pitch estimates and accepts the exact limits
+  of each tracking range within one cent. Classic keeps its previous estimator.
+- Manual scale notes are reused by the register filters. No audio lookahead
+  or additional plugin latency is introduced.
+- Six factory textures, localised numeric entry and live preset behaviour are
+  covered by the native editor tests. CI also checks the wet signal by itself.
+- See the workflow for this revision for its native results. The historical
+  measurements below describe the earlier build.
 
 ### Local verification — 2026-12-01
 

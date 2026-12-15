@@ -53,6 +53,73 @@ void staticRanges(double rate)
         }
 }
 
+void tuningAndRangeEdges(double rate)
+{
+    // Test every completed frame after warm-up. A single final reading could
+    // conceal intermittent rejections at an exact boundary, or the detector's
+    // two-frame unvoiced hold could conceal a missed pitch.
+    constexpr std::array<std::array<float, 2>, 7> ranges {{{55, 1100}, {55, 250},
+        {75, 350}, {95, 550}, {145, 750}, {210, 1100}, {55, 2000}}};
+    double worstCents = 0.0;
+    const auto check = [&](int range, float hz, bool harmonics, bool inRange)
+    {
+        PitchDetector detector;
+        detector.prepare(rate);
+        detector.setEnhancedTracking(true);
+        if (range == 6) detector.setInstrumentRange();
+        else detector.setVocalRange(range);
+        double phase = 0.37;
+        int frames = 0;
+        bool valid = true;
+        const int warm = (int) std::lround(0.14 * rate);
+        const int count = (int) std::lround(0.23 * rate);
+        for (int n = 0; n < count; ++n)
+        {
+            const auto revision = detector.getRevision();
+            detector.pushSample(tone(phase, hz, rate, harmonics));
+            if (n < warm || revision == detector.getRevision()) continue;
+            ++frames;
+            const float tracked = detector.getTrackedFrequency();
+            if (inRange)
+            {
+                const double cents = tracked > 0.0f
+                    ? std::abs(1200.0 * std::log2((double) tracked / hz))
+                    : std::numeric_limits<double>::infinity();
+                worstCents = std::max(worstCents, cents);
+                valid = valid && cents < 1.0 && detector.getConfidence() > 0.70f
+                    && tracked >= ranges[(size_t) range][0] && tracked <= ranges[(size_t) range][1];
+            }
+            else
+                valid = valid && tracked == 0.0f && detector.getConfidence() == 0.0f;
+        }
+        if (!valid || frames < 5)
+            std::cerr << "Range " << range << ", " << hz << " Hz at " << rate
+                      << " Hz, harmonics " << harmonics << ", frames " << frames << '\n';
+        expect(valid && frames >= 5, "enhanced tuning or range rejection regressed");
+    };
+
+    for (int range = 0; range < (int) ranges.size(); ++range)
+    {
+        const auto bounds = ranges[(size_t) range];
+        check(range, bounds[0], true, true);
+        check(range, bounds[1], true, true);
+        check(range, bounds[0] * 0.995f, true, false);
+        check(range, bounds[1] * 1.005f, true, false);
+    }
+    for (bool harmonics : {false, true})
+    {
+        check(5, 880.0f, harmonics, true);
+        check(6, 1700.0f, harmonics, true);
+        check(6, 1990.0f, harmonics, true);
+        if (rate == 22050.0)
+        {
+            check(6, 1997.0f, harmonics, true); // near the 5.5-sample half bin
+            check(6, 1000.0f, harmonics, true); // genuine lower octave
+        }
+    }
+    std::cout << "Enhanced sustained tuning " << rate << " Hz, worst " << worstCents << " ct\n";
+}
+
 void octavesAndSilence(double rate)
 {
     PitchDetector detector;
@@ -201,9 +268,11 @@ void liveQualitySwitch(double rate)
 
 int main()
 {
+    tuningAndRangeEdges(22050.0);
     for (double rate : {44100.0, 48000.0, 96000.0})
     {
         staticRanges(rate);
+        tuningAndRangeEdges(rate);
         octavesAndSilence(rate);
         heldHarmony(rate);
         liveQualitySwitch(rate);

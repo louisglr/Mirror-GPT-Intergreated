@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <juce_core/juce_core.h>
 
 // Two smooth 12 dB/octave filters plus a level-relative de-esser.  Coefficients
@@ -92,9 +93,13 @@ public:
     }
 
 private:
+    // At low cutoffs 1 + a1 + a2 is very small. With float interpolation
+    // a1 and a2 can stop moving at different offsets, even putting a pole
+    // outside the unit circle at high sample rates. Keep the entire feedback
+    // path and its interpolation in double precision.
     struct Coefficients
     {
-        float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+        double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
     };
 
     class SmoothBiquad
@@ -102,15 +107,15 @@ private:
     public:
         void reset()
         {
-            z1 = z2 = 0.0f;
+            z1 = z2 = 0.0;
             if (!areFinite(current) || !areFinite(target))
                 current = target = Coefficients {};
         }
 
-        void setSmoothingCoefficient(float next)
+        void setSmoothingCoefficient(double next)
         {
             smoothingCoefficient = std::isfinite(next)
-                ? juce::jlimit(0.0f, 1.0f, next) : 1.0f;
+                ? juce::jlimit(0.0, 1.0, next) : 1.0;
         }
 
         void setTarget(const Coefficients& c, bool immediate)
@@ -130,8 +135,8 @@ private:
                 current = areFinite(target) ? target : Coefficients {};
                 target = current;
                 smoothingCoefficient = std::isfinite(smoothingCoefficient)
-                    ? juce::jlimit(0.0f, 1.0f, smoothingCoefficient) : 1.0f;
-                z1 = z2 = 0.0f;
+                    ? juce::jlimit(0.0, 1.0, smoothingCoefficient) : 1.0;
+                z1 = z2 = 0.0;
                 return 0.0f;
             }
 
@@ -141,15 +146,17 @@ private:
             current.a1 += smoothingCoefficient * (target.a1 - current.a1);
             current.a2 += smoothingCoefficient * (target.a2 - current.a2);
 
-            const float y = current.b0 * x + z1;
-            z1 = current.b1 * x - current.a1 * y + z2;
-            z2 = current.b2 * x - current.a2 * y;
-            if (!std::isfinite(y) || !std::isfinite(z1) || !std::isfinite(z2))
+            const double input = x;
+            const double y = current.b0 * input + z1;
+            z1 = current.b1 * input - current.a1 * y + z2;
+            z2 = current.b2 * input - current.a2 * y;
+            if (!std::isfinite(y) || std::abs(y) > (double) std::numeric_limits<float>::max()
+                || !std::isfinite(z1) || !std::isfinite(z2))
             {
-                z1 = z2 = 0.0f;
+                z1 = z2 = 0.0;
                 return 0.0f;
             }
-            return y;
+            return (float) y;
         }
 
     private:
@@ -161,8 +168,8 @@ private:
         }
 
         Coefficients current, target;
-        float z1 = 0.0f, z2 = 0.0f;
-        float smoothingCoefficient = 0.0025f;
+        double z1 = 0.0, z2 = 0.0;
+        double smoothingCoefficient = 0.0025;
     };
 
     void setCutoffs(float highPassHz, float lowPassHz, bool immediate)
@@ -196,31 +203,31 @@ private:
 
     Coefficients makeFilter(float hz, bool highPassFilter) const
     {
-        const float sr = std::isfinite(sampleRate) && sampleRate >= 1000.0
-            ? (float) sampleRate : 44100.0f;
-        const float safeHz = std::isfinite(hz)
-            ? juce::jlimit(1.0f, sr * 0.49f, hz) : 1000.0f;
-        const float omega = juce::MathConstants<float>::twoPi * safeHz / sr;
-        const float cosine = std::cos(omega);
-        const float alpha = std::sin(omega) * 0.70710678f;
-        const float a0 = 1.0f + alpha;
+        const double sr = std::isfinite(sampleRate) && sampleRate >= 1000.0
+            ? sampleRate : 44100.0;
+        const double safeHz = std::isfinite(hz)
+            ? juce::jlimit(1.0, sr * 0.49, (double) hz) : 1000.0;
+        const double omega = juce::MathConstants<double>::twoPi * safeHz / sr;
+        const double cosine = std::cos(omega);
+        const double alpha = std::sin(omega) * 0.7071067811865475244;
+        const double a0 = 1.0 + alpha;
         Coefficients c;
 
         if (highPassFilter)
         {
-            c.b0 = (1.0f + cosine) * 0.5f / a0;
-            c.b1 = -(1.0f + cosine) / a0;
+            c.b0 = (1.0 + cosine) * 0.5 / a0;
+            c.b1 = -(1.0 + cosine) / a0;
             c.b2 = c.b0;
         }
         else
         {
-            c.b0 = (1.0f - cosine) * 0.5f / a0;
-            c.b1 = (1.0f - cosine) / a0;
+            c.b0 = (1.0 - cosine) * 0.5 / a0;
+            c.b1 = (1.0 - cosine) / a0;
             c.b2 = c.b0;
         }
 
-        c.a1 = -2.0f * cosine / a0;
-        c.a2 = (1.0f - alpha) / a0;
+        c.a1 = -2.0 * cosine / a0;
+        c.a2 = (1.0 - alpha) / a0;
         return c;
     }
 

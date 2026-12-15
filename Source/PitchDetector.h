@@ -289,29 +289,67 @@ private:
         completeAnalysis();
     }
 
+    float refinePeriod(int tauEstimate) const
+    {
+        // Keep Classic's CMND interpolation and rounding unchanged. Its
+        // normalisation also keeps long-period note transitions stable.
+        float betterTau = (float) tauEstimate;
+        const float left = cmnd[(size_t) (tauEstimate - 1)];
+        const float centre = cmnd[(size_t) tauEstimate];
+        const float right = cmnd[(size_t) (tauEstimate + 1)];
+        const float cmndDenominator = 2.0f * centre - right - left;
+        if (std::abs(cmndDenominator) > 1.0e-9f)
+            betterTau += 0.5f * (right - left) / cmndDenominator;
+        if (!frameEnhancedTracking || betterTau >= 40.0f)
+            return betterTau;
+
+        // At short periods the normalisation skews the valley sharp.
+        // Fit the unnormalised differences instead, fading out the correction
+        // from 32 to 40 analysis samples (500 to 400 Hz at 16 kHz).
+        const float s0 = diffFn[(size_t) (tauEstimate - 1)];
+        const float s1 = diffFn[(size_t) tauEstimate];
+        const float s2 = diffFn[(size_t) (tauEstimate + 1)];
+        const float denominator = 2.0f * s1 - s2 - s0;
+        if (!(denominator < -1.0e-9f))
+            return betterTau;
+
+        // CMND can choose the bin next to the raw minimum. Allow just
+        // over half a sample, without extrapolating across a flat valley.
+        float offset = juce::jlimit(-0.625f, 0.625f, 0.5f * (s2 - s0) / denominator);
+        if (tauEstimate > 2 && tauEstimate + 2 <= frameMaxTau)
+        {
+            // A sinusoid's difference valley is a raised cosine. Its
+            // two-step / one-step curvature ratio is 4 - 4 sin²(w/2).
+            // Use the leading correction to the parabolic offset, bounded
+            // for non-periodic material. No extra sample pairs or scans.
+            const float wider = 2.0f * s1 - diffFn[(size_t) (tauEstimate - 2)]
+                                          - diffFn[(size_t) (tauEstimate + 2)];
+            const float curvature = juce::jlimit(0.0f, 2.0f, 4.0f - wider / denominator);
+            offset += offset * (1.0f - 4.0f * offset * offset) * (curvature / 12.0f);
+        }
+        const float refined = (float) tauEstimate + offset;
+        const float blend = juce::jmin(1.0f, (40.0f - betterTau) / 8.0f);
+        return betterTau + blend * (refined - betterTau);
+    }
+
     void finishCandidateAnalysis(int tauEstimate)
     {
-        float betterTau = (float) tauEstimate;
-        const float s0 = cmnd[(size_t) (tauEstimate - 1)];
-        const float s1 = cmnd[(size_t) tauEstimate];
-        const float s2 = cmnd[(size_t) (tauEstimate + 1)];
-        const float denominator = 2.0f * s1 - s2 - s0;
-        if (std::abs(denominator) > 1.0e-9f)
-            // Parabolic interpolation around the CMND minimum.  The
-            // numerator sign matters: the opposite sign mirrors the vertex
-            // around the integer bin and was about 2.75 Hz sharp for a
-            // 200 Hz input at 44.1 kHz (73.5 analysis samples per period).
-            betterTau += 0.5f * (s2 - s0) / denominator;
-
-        const float confidence = juce::jlimit(0.0f, 1.0f, 1.0f - s1);
+        const float betterTau = refinePeriod(tauEstimate);
+        const float confidence = juce::jlimit(0.0f, 1.0f, 1.0f - cmnd[(size_t) tauEstimate]);
         float candidate = betterTau > 1.0f
             ? (float) analysisSampleRate / betterTau : 0.0f;
-        if (!std::isfinite(candidate) || candidate < frameMinHz || candidate > frameMaxHz)
+        // Tiny phase-dependent errors at an exact limit must not repeatedly
+        // drop a held note. Allow one cent, then enforce the actual limits.
+        constexpr float oneCent = 0.00057779f; // 2^(1/1200) - 1
+        const float tolerance = frameEnhancedTracking ? oneCent : 0.0f;
+        if (!std::isfinite(candidate) || candidate < frameMinHz * (1.0f - tolerance)
+            || candidate > frameMaxHz * (1.0f + tolerance))
         {
             finishUnvoicedAnalysis();
             return;
         }
 
+        candidate = juce::jlimit(frameMinHz, frameMaxHz, candidate);
         candidate = suppressTransientOctaveJump(candidate, confidence);
         const double pairCentre = 0.5 * (double) (frameUsable - 1)
             + (frameEnhancedTracking ? (double) frameMaxTau - 0.5 * (double) betterTau
@@ -330,6 +368,26 @@ private:
         unvoicedFrames = 0;
         ++estimateRevision;
         completeAnalysis();
+    }
+
+    bool passesYinThreshold(int tau) const
+    {
+        if (cmnd[(size_t) tau] < 0.15f)
+            return true;
+
+        // At 22.05 kHz a 2 kHz instrument has a period of 5.5125 analysis
+        // samples. Both nearest lags can just miss 0.15, selecting the
+        // octave below. Only consider that ambiguity at very short periods,
+        // when two adjacent bins agree and two full cycles match closely.
+        // Inactive at standard 44.1 kHz and higher host rates.
+        if (!frameEnhancedTracking || tau > 6 || analysisSampleRate > 6.0 * frameMaxHz
+            || cmnd[(size_t) tau] >= 0.165f)
+            return false;
+        const int neighbour = cmnd[(size_t) (tau - 1)] < cmnd[(size_t) (tau + 1)]
+            ? tau - 1 : tau + 1;
+        const int twoPeriods = tau + neighbour;
+        return twoPeriods <= frameMaxTau && cmnd[(size_t) neighbour] < 0.18f
+            && cmnd[(size_t) twoPeriods] < 0.005f;
     }
 
     void advanceAnalysis(int budget)
@@ -427,15 +485,13 @@ private:
                 continue;
             }
 
-            // First local YIN minimum below the same threshold as the old
-            // synchronous detector. This stage is also sliced so a failed
+            // First reliable local YIN minimum. Slice the scan so a failed
             // frame cannot create a full-lag callback spike.
             while (budget > 0 && scanTau < frameMaxTau)
             {
-                constexpr float threshold = 0.15f;
                 const int tau = scanTau++;
                 --budget;
-                if (cmnd[(size_t) tau] < threshold
+                if (passesYinThreshold(tau)
                     && cmnd[(size_t) tau] < cmnd[(size_t) (tau + 1)]
                     && cmnd[(size_t) tau] <= cmnd[(size_t) (tau - 1)])
                 {
