@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "BuildInfo.h"
+#include "FactoryPresets.h"
 #include <utility>
 #include <iterator>
 
@@ -18,62 +19,8 @@ namespace
     constexpr int kMidiModeItemId = 2;
     constexpr int kAutoModeItemId = 3;
 
-    struct VoicePreset
-    {
-        bool enabled;
-        int interval;
-        float level, pan, formant, cents, tone, saturation, delayMs, vibrato, rate;
-    };
-
-    struct FactoryPreset
-    {
-        const char* name;
-        int style;
-        float humanize, character, spread, ambience, dry, saturation;
-        VoicePreset voices[kNumHarmonyVoices];
-    };
-
-    // Preserve the original three positions. Specify even muted voices so
-    // enabling one later never inherits settings from an unrelated sound.
-    constexpr FactoryPreset factoryPresets[] {
-        { "Glass Bloom", 0, 0.10f, 0.00f, 0.50f, 0.16f, 0.18f, 0.04f, {
-            { true, 0, 0.70f, -0.22f, -0.08f, -4.0f, 0.14f, 0.02f, 0.0f, 0.00f, 0.42f },
-            { true, 3, 0.56f, 0.22f, -0.14f, 5.0f, 0.20f, 0.03f, 1.5f, 0.02f, 0.47f },
-            { true, 7, 0.42f, -0.45f, -0.20f, -7.0f, 0.30f, 0.03f, 3.0f, 0.01f, 0.39f },
-            { true, 13, 0.30f, 0.45f, 0.10f, 8.0f, 0.38f, 0.02f, 5.0f, 0.01f, 0.53f }
-        } },
-        { "Fractured Light", 2, 0.32f, 0.08f, 0.86f, 0.25f, 0.32f, 0.04f, {
-            { true, 3, 0.64f, -0.62f, -0.12f, -5.0f, 0.16f, 0.03f, 0.0f, 0.03f, 0.38f },
-            { true, 7, 0.58f, 0.58f, -0.18f, 6.0f, 0.24f, 0.04f, 2.0f, 0.02f, 0.46f },
-            { true, 14, 0.38f, -0.18f, -0.28f, -9.0f, 0.36f, 0.04f, 4.0f, 0.03f, 0.34f },
-            { true, 4, 0.28f, 0.30f, 0.05f, 9.0f, 0.42f, 0.02f, 6.0f, 0.02f, 0.51f }
-        } },
-        { "Night Choir", 3, 0.24f, 0.10f, 0.95f, 0.30f, 0.42f, 0.04f, {
-            { true, 3, 0.68f, -0.72f, -0.04f, -3.0f, 0.10f, 0.04f, 0.0f, 0.04f, 0.43f },
-            { true, 7, 0.64f, 0.72f, -0.14f, 4.0f, 0.18f, 0.05f, 2.5f, 0.04f, 0.49f },
-            { true, 13, 0.42f, -0.25f, -0.22f, -8.0f, 0.30f, 0.05f, 5.0f, 0.03f, 0.37f },
-            { true, 14, 0.34f, 0.28f, 0.12f, 8.0f, 0.40f, 0.03f, 7.0f, 0.03f, 0.56f }
-        } },
-        { "Close Double", 0, 0.09f, 0.02f, 0.54f, 0.05f, 0.84f, 0.02f, {
-            { true,   0, 0.26f, -0.38f, -0.04f, -4.0f, 0.14f, 0.02f,  8.0f, 0.00f, 0.39f },
-            { true,   0, 0.26f,  0.38f,  0.04f,  4.0f, 0.18f, 0.02f, 14.0f, 0.00f, 0.46f },
-            { false,  7, 0.15f, -0.55f, -0.08f, -2.0f, 0.26f, 0.02f,  6.0f, 0.01f, 0.36f },
-            { false, 14, 0.12f,  0.14f,  0.08f,  2.0f, 0.35f, 0.03f,  3.0f, 0.00f, 0.41f }
-        } },
-        { "Low Ember", 1, 0.15f, 0.06f, 0.58f, 0.12f, 0.75f, 0.05f, {
-            { true,   4, 0.40f, -0.26f, -0.06f, -2.0f, 0.30f, 0.06f,  2.0f, 0.01f, 0.38f },
-            { true,  14, 0.24f,  0.02f,  0.12f,  0.0f, 0.38f, 0.08f,  0.0f, 0.00f, 0.33f },
-            { true,   0, 0.18f,  0.46f, -0.11f,  5.0f, 0.42f, 0.04f, 11.0f, 0.02f, 0.43f },
-            { false,  7, 0.13f, -0.50f, -0.15f, -4.0f, 0.44f, 0.03f,  7.0f, 0.01f, 0.47f }
-        } },
-        { "Open Fifth", 0, 0.05f, 0.01f, 0.74f, 0.10f, 0.68f, 0.02f, {
-            { true,  7, 0.41f, -0.39f, -0.09f, -1.0f, 0.16f, 0.02f, 0.0f, 0.00f, 0.41f },
-            { true, 14, 0.26f,  0.04f,  0.09f,  0.0f, 0.27f, 0.04f, 1.0f, 0.00f, 0.38f },
-            { true, 13, 0.20f,  0.53f, -0.16f,  2.0f, 0.34f, 0.02f, 3.0f, 0.00f, 0.48f },
-            { true,  8, 0.12f,  0.28f,  0.03f, -2.0f, 0.29f, 0.03f, 6.0f, 0.00f, 0.36f }
-        } }
-    };
-
+    static_assert(kNumHarmonyVoices == 4, "Review factory voicings when changing the voice count");
+    using MirrorPresets::bank;
 }
 
 MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
@@ -246,17 +193,21 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     // pretend to know which name the user last chose.
     presetBox.addItem("SELECT / CUSTOM", kPresetCustomId);
     presetBox.setComponentID("preset");
-    presetBox.setTooltip("Loads a ready-made harmony texture, including its Advanced settings. Key, Scale, Mode, Tracking Range, MIDI response, Sound Version, Harmony Mix and Output are preserved; lead and individual voice levels can change.");
-    presetBox.addSeparator();
+    presetBox.setTooltip("All 15 sounds keep Key, Scale, Source, Harmony Mix and Output. The three Keys sounds switch to MIDI. Play a new chord after selecting one.");
     int presetId = kFirstPresetId;
-    for (const auto& preset : factoryPresets)
+    for (const auto& preset : bank)
+    {
+        if (preset.heading != nullptr)
+            presetBox.addSectionHeading(preset.heading);
         presetBox.addItem(preset.name, presetId++);
+    }
     presetBox.setSelectedId(kPresetCustomId, juce::dontSendNotification);
     presetBox.onChange = [this]
     {
         const int selected = presetBox.getSelectedId();
         if (selected >= kFirstPresetId)
             applyPreset(selected - kFirstPresetId + 1);
+        updatePageHint();
     };
     addAndMakeVisible(presetBox);
     presetLabel.setText("PRESET", juce::dontSendNotification);
@@ -345,6 +296,11 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     midiTimingLabel.setColour(juce::Label::textColourId, kTextDim);
     addAndMakeVisible(midiTimingLabel);
 
+    // These are part of the sound only for the three playable Keys setups.
+    midiVelocityKnob.slider.onValueChange = [this] { markKeysAsCustom(); };
+    for (auto* box : { &midiVoicingBox, &midiInversionBox, &midiTimingBox })
+        box->onChange = [this] { markKeysAsCustom(); };
+
     // --- DRY VOICE ---
     drySectionLabel.setText("DRY VOICE", juce::dontSendNotification);
     drySectionLabel.setColour(juce::Label::textColourId, kAccentDim);
@@ -412,6 +368,7 @@ MirrorAudioProcessorEditor::MirrorAudioProcessorEditor(MirrorAudioProcessor& p)
     statusLabel.setColour(juce::Label::textColourId, kTextDim);
     statusLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
     addAndMakeVisible(statusLabel);
+    pageHintLabel.setComponentID("pageHint");
     pageHintLabel.setColour(juce::Label::textColourId, kTextDim);
     pageHintLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
     addAndMakeVisible(pageHintLabel);
@@ -468,6 +425,12 @@ void MirrorAudioProcessorEditor::syncModeSelection()
     // Read the parameter itself so host automation never displays an old mode.
     const bool midi = audioProcessor.apvts.getParameter("mode")->getValue() > 0.5f;
     const bool automatic = !midi && audioProcessor.apvts.getParameter("autoHarmony")->getValue() > 0.5f;
+    if (!isApplyingPreset && !midi)
+    {
+        // A deliberate mode change or host automation supersedes the audition.
+        modeBeforeKeys = 0;
+        markKeysAsCustom();
+    }
     modeBox.setSelectedId(midi ? kMidiModeItemId : (automatic ? kAutoModeItemId : 1), juce::dontSendNotification);
     updateModeDependentControls();
     resized();
@@ -571,12 +534,20 @@ void MirrorAudioProcessorEditor::lockKnob(KnobWithLabel& k, const juce::String& 
     k.label.setTooltip(helpText);
 }
 
+void MirrorAudioProcessorEditor::markKeysAsCustom()
+{
+    const int index = presetBox.getSelectedId() - kFirstPresetId;
+    if (index >= 0 && index < static_cast<int>(std::size(bank)) && bank[index].isKeys())
+        markPresetAsCustom();
+}
+
 void MirrorAudioProcessorEditor::markPresetAsCustom()
 {
     if (isApplyingPreset || presetBox.getSelectedId() == kPresetCustomId)
         return;
 
     presetBox.setSelectedId(kPresetCustomId, juce::dontSendNotification);
+    updatePageHint();
 }
 
 void MirrorAudioProcessorEditor::updateModeDependentControls()
@@ -627,6 +598,27 @@ void MirrorAudioProcessorEditor::updateModeDependentControls()
         voice.intervalBox.setVisible(currentPage == 1 && !isMidi && !isAuto);
         voice.targetNoteLabel.setVisible(currentPage == 1);
         voice.intervalBox.setTooltip("Harmony interval relative to the lead and selected scale.");
+    }
+    updatePageHint();
+}
+
+void MirrorAudioProcessorEditor::updatePageHint()
+{
+    const bool isMidi = modeBox.getSelectedId() == kMidiModeItemId;
+    const bool isAuto = modeBox.getSelectedId() == kAutoModeItemId;
+    const bool instruments = inputProfileBox.getSelectedId() == 2;
+    const int index = presetBox.getSelectedId() - kFirstPresetId;
+    if (currentPage == 0 && !isAuto && index >= 0
+        && index < static_cast<int>(std::size(bank)) && bank[index].isKeys() == isMidi)
+    {
+        pageHintLabel.setText(bank[index].description, juce::dontSendNotification);
+        return;
+    }
+    if (currentPage == 0 && isMidi)
+    {
+        pageHintLabel.setText("Play MIDI notes for harmonies. Choose Manual to hear preset intervals.",
+                              juce::dontSendNotification);
+        return;
     }
     pageHintLabel.setText(currentPage == 0
         ? (isAuto ? "Choose your key. Let the harmony move around you."
@@ -810,12 +802,12 @@ void MirrorAudioProcessorEditor::showPage(int pageIndex)
 
 void MirrorAudioProcessorEditor::applyPreset(int presetIndex)
 {
-    if (presetIndex < 1 || presetIndex > static_cast<int>(std::size(factoryPresets)))
+    if (presetIndex < 1 || presetIndex > static_cast<int>(std::size(bank)))
     {
         presetBox.setSelectedId(kPresetCustomId, juce::dontSendNotification);
         return;
     }
-    const auto& preset = factoryPresets[presetIndex - 1];
+    const auto& preset = bank[presetIndex - 1];
     const juce::ScopedValueSetter<bool> applyingPreset(isApplyingPreset, true);
     auto set = [&](const juce::String& id, float value)
     {
@@ -830,7 +822,32 @@ void MirrorAudioProcessorEditor::applyPreset(int presetIndex)
         }
     };
 
-    // Only recall texture. Preserve the song, performance and master controls.
+    // Never write Key or Scale, even temporarily. Keep the master balance,
+    // Source, Tracking Range, engine and Auto settings owned by the song.
+    if (preset.isKeys())
+    {
+        // Read live parameters, since the host may be ahead of the mode menu.
+        if (audioProcessor.apvts.getParameter("mode")->getValue() < 0.5f)
+            modeBeforeKeys = audioProcessor.apvts.getParameter("autoHarmony")->getValue() > 0.5f
+                ? kAutoModeItemId : 1;
+        set("midiVoicing", 0.0f);   // Close
+        set("midiInversion", 1.0f); // Root
+        set("midiTiming", 1.0f);    // Aligned
+        set("midiVelocity", preset.midiVelocity);
+        set("mode", 1.0f);
+        set("autoHarmony", 0.0f);
+    }
+    else if (modeBeforeKeys != 0)
+    {
+        // MIDI has priority over Auto, so restore Auto before releasing MIDI.
+        if (audioProcessor.apvts.getParameter("mode")->getValue() > 0.5f)
+        {
+            set("autoHarmony", modeBeforeKeys == kAutoModeItemId ? 1.0f : 0.0f);
+            set("mode", 0.0f);
+        }
+        modeBeforeKeys = 0;
+    }
+
     set("dryPan", 0.0f); set("dryFormant", 0.0f); set("dryPitch", 0.0f); set("dryWidth", 0.5f);
     set("harmony", 1.0f); set("tracking", 1.0f); set("glide", 1.0f);
     set("globalSaturation", preset.saturation);

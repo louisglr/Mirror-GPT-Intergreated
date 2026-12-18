@@ -1,4 +1,7 @@
 #include "EnsembleStyle.h"
+#include "FactoryPresets.h"
+#include <iterator>
+#include <string_view>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -66,6 +69,37 @@ void classicCompatibility()
         }
 }
 
+void presetBank()
+{
+    using MirrorPresets::bank;
+    static_assert(std::size(bank) == 15);
+    const auto unit = [](float x) { return x >= 0.0f && x <= 1.0f; };
+    for (size_t i = 0; i < std::size(bank); ++i)
+    {
+        const auto& preset = bank[i];
+        expect(preset.isKeys() == (i >= 12) && (!preset.isKeys() || unit(preset.midiVelocity)),
+               "wrong preset type or MIDI velocity");
+        expect(preset.name[0] && preset.description[0], "preset missing name or hint");
+        expect((i % 3 == 0) == (preset.heading != nullptr), "preset menu group misplaced");
+        for (size_t j = 0; j < i; ++j)
+            expect(std::string_view(preset.name) != bank[j].name, "duplicate preset name");
+        expect(unit(preset.character) && unit(preset.humanize) && unit(preset.spread)
+               && unit(preset.ambience) && unit(preset.dry) && unit(preset.saturation),
+               "out-of-range preset macro");
+        int voices = 0;
+        for (const auto& voice : preset.voices)
+        {
+            voices += voice.enabled ? 1 : 0;
+            expect(unit(voice.level) && voice.level > 0 && unit(std::abs(voice.pan))
+                   && unit(std::abs(voice.formant)) && std::abs(voice.cents) <= 50.0f
+                   && unit(voice.tone) && unit(voice.saturation) && voice.delayMs >= 0.0f
+                   && voice.delayMs <= 45.0f && unit(voice.vibrato) && unit(voice.rate),
+                   "invalid voice controls or silent slot");
+        }
+        expect(voices > 0, "preset has no enabled voices");
+    }
+}
+
 void defensiveInputs()
 {
     for (float input : { -100.0f, 100.0f, std::numeric_limits<float>::quiet_NaN(),
@@ -88,7 +122,7 @@ void defensiveInputs()
 
 int main()
 {
-    controlTravel(); classicCompatibility(); defensiveInputs();
+    controlTravel(); classicCompatibility(); defensiveInputs(); presetBank();
     std::cout << (failures ? "Product quality tests FAILED\n" : "Product quality tests passed\n");
     return failures ? 1 : 0;
 }

@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "FactoryPresets.h"
+#include <iterator>
 #include <iostream>
 #include <utility>
 
@@ -387,38 +389,123 @@ void uiTests(const juce::File& snapshots)
     check(get(p,"inputProfile") == 1 && get(p,"autoHarmony") == 1, "preset overwrote Source / Auto context");
     check(get(p,"vocalRange") == 3 && std::abs(get(p,"midiVelocity") - 0.73f) < 0.001f,
           "preset overwrote Tracking Range or MIDI Velocity performance context");
+    if (preset && mode)
+    {
+        mode->setSelectedId(1, juce::sendNotificationSync);
+        if (source) source->setSelectedId(1, juce::sendNotificationSync);
+        preset->setSelectedId(3, juce::sendNotificationSync);
+        capture("preset-paper-voices.png");
+        preset->setSelectedId(15, juce::sendNotificationSync);
+        capture("preset-paper-voices-keys.png");
+    }
 }
 
 void factoryPresetTests()
 {
-    constexpr int enabledCounts[] { 4, 4, 4, 2, 3, 4 };
-    constexpr int firstIntervals[] { 0, 3, 3, 0, 4, 7 };
-    constexpr float secondDelays[] { 1.5f, 2.0f, 2.5f, 14.0f, 0.0f, 1.0f };
+    using MirrorPresets::bank;
+    constexpr int enabledCounts[] { 4, 4, 4, 2, 2, 1, 3, 4, 2, 4, 3, 4, 4, 4, 4 };
+    static_assert(std::size(bank) == std::size(enabledCounts));
     MirrorAudioProcessor p;
     check(get(p, "engineQuality") == 1 && get(p, "qualityRevision") == 1,
           "fresh instance must default to Refined and Enhanced");
     prepare(p);
     std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor());
     auto* box = dynamic_cast<juce::ComboBox*>(component(*editor, "preset"));
-    check(box && box->getNumItems() == 7, "expected Custom and six factory sounds");
-    if (!box) return;
-    for (int i = 0; i < 6; ++i)
+    auto* hint = dynamic_cast<juce::Label*>(component(*editor, "pageHint"));
+    check(box && hint, "missing preset selector or page hint");
+    if (!box || !hint) return;
+    auto* key = dynamic_cast<juce::ComboBox*>(component(*editor, "rootNote"));
+    auto* scale = dynamic_cast<juce::ComboBox*>(component(*editor, "scaleType"));
+    auto* mode = dynamic_cast<juce::ComboBox*>(component(*editor, "mode"));
+    check(key && scale && mode, "missing song controls");
+    if (!key || !scale || !mode) return;
+    // Include all 12 roots, Chromatic / Major / Minor and transitions in and
+    // out of Keys. Check both the audio parameters and the hidden MIDI UI.
+    for (int root = 0; root < 12; ++root)
+        for (int family = 0; family < 3; ++family)
+        {
+            set(p, "rootNote", (float)root);
+            set(p, "scaleType", (float)family);
+            for (int i = 0; i < static_cast<int>(std::size(bank)); ++i)
+            {
+                box->setSelectedId(2 + i, juce::sendNotificationSync);
+                check(box->getSelectedId() == 2 + i && get(p, "rootNote") == root
+                      && get(p, "scaleType") == family && key->getSelectedId() == root + 1
+                      && scale->getSelectedId() == family + 1, "preset changed Key or Scale");
+                check(mode->getSelectedId() == (bank[i].isKeys() ? 2 : 1)
+                      && key->isVisible() == !bank[i].isKeys()
+                      && scale->isVisible() == !bank[i].isKeys(), "incorrect mode after Keys audition");
+            }
+        }
+    std::cout << "Checked 540 preset selections across 12 keys and 3 scales.\n";
+
+    // Enter Keys from Auto, audition several and return. A deliberate mode
+    // override must win. MIDI users must remain in MIDI when browsing sounds.
+    mode->setSelectedId(3, juce::sendNotificationSync);
+    const auto select = [box](int id) { box->setSelectedId(id, juce::sendNotificationSync); };
+    select(14); select(16); select(3);
+    check(get(p, "autoHarmony") == 1 && get(p, "mode") == 0 && mode->getSelectedId() == 3,
+          "Auto lost when leaving MIDI Keys");
+    select(15);
+    set(p, "midiVelocity", 0.6f);
+    check(box->getSelectedId() == 1, "custom MIDI sensitivity left the Keys label selected");
+    select(15);
+    mode->setSelectedId(1, juce::sendNotificationSync);
+    check(box->getSelectedId() == 1, "leaving MIDI did not allow Keys reselection");
+    select(3);
+    check(mode->getSelectedId() == 1, "previous Auto selection overrode explicit Manual choice");
+    mode->setSelectedId(2, juce::sendNotificationSync);
+    select(14); select(3);
+    check(mode->getSelectedId() == 2, "Keys overrode an existing MIDI setup");
+    mode->setSelectedId(1, juce::sendNotificationSync);
+    for (int i = 0; i < static_cast<int>(std::size(bank)); ++i)
     {
         const float version = float(i % 2);
         set(p, "qualityRevision", version); set(p, "engineQuality", 1.0f - version);
         set(p, "rootNote", 9); set(p, "scaleType", 2);
         set(p, "harmonyMix", 0.42f); set(p, "outputGain", -3.5f);
         set(p, "voiceSolo4", 1); set(p, "voiceMicroDelay2", 40);
+        set(p, "midiTiming", 0); set(p, "midiVelocity", 0.73f);
+        set(p, "midiInversion", 2); set(p, "midiVoicing", 1);
         set(p, "inputProfile", version); set(p, "autoMotion", 2); set(p, "autoVoicing", 0);
         box->setSelectedId(2 + i, juce::sendNotificationSync);
+        const auto& sound = bank[i];
+        check(box->getSelectedId() == 2 + i && box->getText() == sound.name
+              && hint->getText() == sound.description, "wrong preset label or hint");
+        const bool keys = sound.isKeys();
+        check(get(p, "mode") == (keys ? 1 : 0) && get(p, "autoHarmony") == 0
+              && get(p, "midiTiming") == (keys ? 1 : 0)
+              && get(p, "midiInversion") == (keys ? 1 : 2)
+              && get(p, "midiVoicing") == (keys ? 0 : 1)
+              && std::abs(get(p, "midiVelocity") - (keys ? sound.midiVelocity : 0.73f)) < 0.001f,
+              "wrong performance settings after preset selection");
+        check(get(p, "harmonyStyle") == sound.style
+              && std::abs(get(p, "dry") - sound.dry) < 0.001f
+              && std::abs(get(p, "humanize") - sound.humanize) < 0.001f
+              && std::abs(get(p, "character") - sound.character) < 0.001f
+              && std::abs(get(p, "spread") - sound.spread) < 0.001f
+              && std::abs(get(p, "ambience") - sound.ambience) < 0.001f
+              && std::abs(get(p, "globalSaturation") - sound.saturation) < 0.001f,
+              "wrong ensemble after preset selection");
         int enabled = 0;
-        for (int voice = 1; voice <= 4; ++voice)
-            enabled += int(get(p, "voiceEnable" + juce::String(voice)));
-        check(enabled == enabledCounts[i] && get(p, "voiceSolo4") == 0,
-              "factory preset did not recall the intended voice group");
-        check(get(p, "voiceInterval1") == firstIntervals[i]
-              && std::abs(get(p, "voiceMicroDelay2") - secondDelays[i]) < 0.001f,
-              "factory preset recalled the wrong interval or Advanced settings");
+        for (int voice = 0; voice < kNumHarmonyVoices; ++voice)
+        {
+            const auto& expected = sound.voices[voice];
+            const juce::String suffix(voice + 1);
+            const auto matches = [&](const char* name, float value)
+            {
+                return std::abs(get(p, juce::String(name) + suffix) - value) < 0.0001f;
+            };
+            enabled += int(get(p, "voiceEnable" + suffix));
+            check(matches("voiceEnable", expected.enabled ? 1.0f : 0.0f)
+                  && matches("voiceSolo", 0.0f) && matches("voiceInterval", float(expected.interval))
+                  && matches("voiceLevel", expected.level) && matches("voicePan", expected.pan)
+                  && matches("voiceFormant", expected.formant) && matches("voiceFineTune", expected.cents)
+                  && matches("voiceTone", expected.tone) && matches("voiceSaturation", expected.saturation)
+                  && matches("voiceMicroDelay", expected.delayMs) && matches("voiceVibrato", expected.vibrato)
+                  && matches("voiceVibratoRate", expected.rate), "incomplete factory voice recall");
+        }
+        check(enabled == enabledCounts[i], "wrong factory voice count");
         check(get(p, "qualityRevision") == version && get(p, "engineQuality") == 1.0f - version
               && get(p, "rootNote") == 9 && get(p, "scaleType") == 2
               && get(p, "inputProfile") == version && get(p, "autoMotion") == 2
@@ -436,6 +523,10 @@ void factoryPresetTests()
         bool clean = true;
         for (int b = 0; b < 160; ++b)
         {
+            midi.clear();
+            if (keys && b == 2)
+                for (int note : { 48, 55, 60, 64 })
+                    midi.addEvent(juce::MidiMessage::noteOn(1, note, 0.8f), 0);
             for (int n = 0; n < 128; ++n)
             {
                 const float x = 0.15f * float(std::sin(juce::MathConstants<double>::twoPi
@@ -452,6 +543,7 @@ void factoryPresetTests()
                     energy += x * x;
                 }
         }
+        if (keys) check(p.currentHeldNoteCount.load() == 4, "Keys chord was not received");
         check(clean && energy > 0.001, "factory sound produced invalid or silent harmony audio");
     }
 }

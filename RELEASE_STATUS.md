@@ -1,5 +1,15 @@
 # MIRROR 1.6.0 development candidate — not cleared for sale
 
+## Factory presets after Build 48
+
+The editor embeds Voices 01 with twelve standard sounds and three MIDI Keys
+variations. All fifteen recall Advanced values for enabled and muted voices
+and keep Key, Scale, Source, engine, Harmony Mix and Output. The Keys sounds
+select MIDI and set voicing, inversion, timing and velocity sensitivity.
+Projects still store actual parameter values. Native integration tests exercise
+all 540 combinations of preset, root and scale, plus isolated harmony audio
+and return from MIDI Keys. No host parameter IDs or DSP code changed.
+
 ## Scope of this pass
 
 - New vector JUCE skin and 840 × 640 two-page layout; no screenshot backgrounds.
@@ -88,8 +98,8 @@ replaced and no release version number has been incremented.
   Build 43.
 - Original / Refined remains the separate interpolation control. Do not equate
   Original with Classic or Refined with Enhanced; these are independent choices.
-- Presets now preserve Tracking Range and MIDI Velocity as well as Key, Scale,
-  Mode, Harmony Mix and Output.
+- Standard sounds preserve performance controls. The dedicated MIDI Keys
+  settings are described above.
 - CI supplies a build number and exact source revision. Copy Info exposes those
   strings plus current audio/control settings without sending data anywhere.
 - CI records the architecture that actually ran the tests. Universal compilation

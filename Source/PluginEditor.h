@@ -24,6 +24,7 @@ private:
     void configureValueDisplay(juce::Slider&, const juce::String& parameterId);
     void syncModeSelection();
     void updateContextHelp();
+    void updatePageHint();
     MirrorLookAndFeel theme;
     juce::TooltipWindow tooltips { this, 650 };
     juce::Label statusLabel, pageHintLabel, mixHintLabel, controlHelpLabel;
@@ -67,6 +68,7 @@ private:
     void showPage(int pageIndex);
     void updateModeDependentControls();
     void markPresetAsCustom();
+    void markKeysAsCustom();
 
     MirrorAudioProcessor& audioProcessor;
 
@@ -126,6 +128,8 @@ private:
     // Preset names are an editor convenience rather than an audio parameter.
     // A restored session therefore starts in the honest Custom/Select state.
     bool isApplyingPreset = false;
+    // Only borrow MIDI during a Keys audition started from Manual or Auto.
+    int modeBeforeKeys = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MirrorAudioProcessorEditor)
 };

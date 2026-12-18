@@ -16,7 +16,7 @@ documents the new workflow; the v1.5 notes below describe the retained foundatio
 Harmony Mix is now an independent, smoothed 0–100% harmony-bus level, not a
 dry/wet crossfade. The ignored old `harmony` parameter is retained for session
 compatibility. Old sessions restore the new mix at 100% and the Original engine.
-Presets preserve the new mix and master Output, Tracking Range and MIDI Velocity.
+All internal presets preserve Harmony Mix, Output, Tracking Range, Key and Scale.
 
 **Sound Version → Classic / Enhanced** separates session compatibility from
 new processing. Existing states without that parameter restore Classic; new
@@ -109,9 +109,14 @@ is not the final signed commercial installer.
   - **Aligned**: chord changes are delayed by MIЯЯOЯ's reported granular
     latency so they address the matching recorded vocal syllable.
 - The disabled-voice Solo edge case no longer silences every audible voice.
-- Presets use original product names—**Glass Bloom**, **Fractured Light** and
-  **Night Choir**—and include their Advanced voice settings. Key and Scale are
-  never changed by a preset.
+- The **PRESET** menu contains all 15 Voices 01 sounds with individual
+  Advanced settings. Try Cold Water, Paper Voices or Velvet Wire. The twelve
+  standard sounds work in Manual, Auto or MIDI. The three **MIDI Keys**
+  variations select MIDI, Close, Root, Aligned and their own Velocity.
+  Play a fresh chord. When browsing back to a standard sound, the editor
+  returns to Manual or Auto if that is where the Keys audition began.
+  External DAW preset files restore complete snapshots, including the key
+  and master controls.
 - The preset field honestly shows **SELECT / CUSTOM** after manual edits or a
   restored session. MIDI controls and Output Gain are exposed in the UI;
   Tracking and Transition remain fixed internally. Their dead UI controls are

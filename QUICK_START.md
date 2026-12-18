@@ -51,20 +51,39 @@ Note On on the same channel/note retriggers; it is not an overlapping-note count
   The longer filter support adds 20 samples of fixed alignment (about 0.42 ms
   at 48 kHz); selecting a sound version does not change the reported latency.
 
-Presets preserve Key, Scale, Mode, Tracking Range, MIDI Velocity, Sound Version,
-master Harmony Mix and Output. They do change
-voice levels, Lead Level and texture settings. Old sessions load Original and
+Use MIRROR's own **PRESET** menu to keep Key, Scale, Source, Tracking Range,
+Sound Version, pitch engine, Harmony Mix and Output. All sounds recall voice
+levels, Lead Level and Advanced settings. Old sessions load Original and
 Harmony Mix 100% automatically. Tracking / Transition stay internally at their
 existing fixed settings; nonfunctional knobs are no longer displayed.
 
-For a subtle layer, start with **Close Double**. It uses two unison voices,
-detuned by four cents in opposite directions and delayed by 8 and 14 ms.
-**Low Ember** puts a third and an octave below the lead with a quiet double.
-**Open Fifth** adds a fifth and two octaves with very little timing variation.
-These intervals apply in Manual. Auto and MIDI choose the pitches themselves
-while keeping each preset's active voices, levels, colour and stereo placement.
-Changing performance or master settings keeps the preset name. Editing the
-texture switches to Custom so you can select the preset again to restore it.
+Voices 01 has five groups of three sounds. The first twelve follow your chosen mode.
+
+| Group | Sounds |
+| --- | --- |
+| Signature | **Cold Water** opens the chord with a low octave and a quiet ninth. **Paper Voices** keeps four parts close and dry. **Velvet Wire** pairs octaves with warmer saturation. |
+| Intimate | **Second Skin** adds two staggered doubles. **Understory** sits below the lead. **Two Chairs** adds a single third above it. |
+| Hooks | **Gold Rush** lifts the chorus. **Sunday Linen** adds a close second and wider sixths. **Basement FM** keeps low layers near the centre. |
+| Wide & Cinematic | **Still Air** suspends fourths and fifths. **North Brass** keeps wind attacks short. **Afterimage** delays and spreads the highest layers. |
+| MIDI Keys | **Cold Water Keys** responds to the bass note. **Paper Voices Keys** brings close chords to the front. **Velvet Wire Keys** responds strongly to velocity. |
+
+Select a **Keys** sound to switch to MIDI with Close, Root and Aligned.
+The three velocity sensitivities are 41%, 18% and 79%, respectively.
+Play a new chord after switching. Key and Scale are hidden in MIDI and kept
+intact. Pick a standard sound in the same editor to go back to Manual or Auto
+if you started there. Starting in MIDI keeps you in MIDI. Changing Mode
+yourself takes priority. The MIDI performance settings remain available.
+
+In Auto and MIDI the mode supplies the notes. Each sound still determines
+the active voices, their mix, colour and placement. To play a four-part
+voicing exactly, try four distinct notes with **Close** and **Root**.
+External AU and VST3 preset files recall a complete setup, including mode,
+key and mix. Check those controls after loading a file from your DAW.
+
+Master controls keep the preset name. Editing the texture switches to Custom,
+as does changing a Keys sound's MIDI controls or leaving MIDI. Choose the
+sound again to restore it. Reopening the editor shows Custom and leaves all
+saved controls in place.
 
 Typed values accept decimal commas or points. For example, enter `2,5 ms`
 for a voice delay or `-3.5 dB` for Output. Invalid text leaves the value intact.
